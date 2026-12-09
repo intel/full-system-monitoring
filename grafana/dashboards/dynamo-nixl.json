@@ -1,0 +1,1549 @@
+{
+  "uid": "dynamo-nixl",
+  "title": "Dynamo P/D — Disaggregation & the KV hop",
+  "description": "Does disaggregation pay for itself on this hardware? Disaggregation spends a second card and a PCIe hop to hit the same SLO, so this dashboard is the cost and the payoff, side by side: what the KV transfer cost, how much prefill compute it avoided, and whether the two cards are genuinely doing different work.\n\nThe KV path is whatever UCX picks on the host (UCX_TLS on the workers): a GPU copy over PCIe, or TCP through the host. These panels measure the transfer, not the path. On 2x Arc Pro B70 there is no NVLink.\n\nTwo open rows: what the hop cost and whether it paid off. KV cache and routing, and the per-card hardware comparison, are kept in collapsed Details rows below, one click away.\n\nThe vllm:nixl_* series register ONLY when a KV connector is configured (--kv-transfer-config NixlConnector). An empty NIXL row means aggregated serving, not a broken dashboard.\n\nThe card panels put prefill and decode on SHARED axes, one measure per panel — compute, then VRAM, then power. That is the layout the comparison needs: two cards on one scale, rather than one card with two scales.",
+  "tags": [
+    "dynamo",
+    "inference",
+    "phase2",
+    "prefill-decode",
+    "nixl"
+  ],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "id": null,
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "DS",
+        "label": "Metrics",
+        "type": "datasource",
+        "query": "prometheus",
+        "regex": "",
+        "options": [],
+        "refresh": 1,
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        }
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(dynamo_frontend_requests_total, model)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(dynamo_frontend_requests_total, model)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ],
+          "selected": true
+        }
+      },
+      {
+        "name": "prefill_node",
+        "label": "Prefill node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(gpu:utilization, node)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(gpu:utilization, node)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        }
+      },
+      {
+        "name": "prefill_card",
+        "label": "Prefill card",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "query_result(gpu:utilization{node=~\"$prefill_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$prefill_node\"} unless on() vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}))",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "query_result(gpu:utilization{node=~\"$prefill_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$prefill_node\"} unless on() vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}))",
+        "regex": "/hw_name=\"(?<text>[^\"]+)\".*?pci_bdf=\"(?<value>[^\"]+)\"/",
+        "includeAll": false,
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "options": [],
+        "current": {
+          "text": "gpu-0",
+          "value": "0000:18:00.0",
+          "selected": true
+        }
+      },
+      {
+        "name": "decode_node",
+        "label": "Decode node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(gpu:utilization, node)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(gpu:utilization, node)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        }
+      },
+      {
+        "name": "decode_card",
+        "label": "Decode card",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "query_result(gpu:utilization{node=~\"$decode_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$decode_node\"} unless on() vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}))",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "query_result(gpu:utilization{node=~\"$decode_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$decode_node\"} unless on() vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}))",
+        "regex": "/hw_name=\"(?<text>[^\"]+)\".*?pci_bdf=\"(?<value>[^\"]+)\"/",
+        "includeAll": false,
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "options": [],
+        "current": {
+          "text": "gpu-1",
+          "value": "0000:54:00.0",
+          "selected": true
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Dynamo views",
+      "type": "dashboards",
+      "tags": [
+        "dynamo"
+      ],
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": true,
+      "tooltip": "Overview · Latency · Disaggregation · Internals"
+    },
+    {
+      "title": "Quickview",
+      "url": "/d/xpumd-quickview",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "GPU + vLLM + CPU on one screen"
+    },
+    {
+      "title": "GPU hardware",
+      "url": "/d/xpumd-single-node",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "All eight cards — utilisation, VRAM, power, frequency, temperature. Phase 1, unchanged"
+    },
+    {
+      "title": "Host CPU / RAM",
+      "url": "/d/system-resources",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "CPU cores, RAM, disk I/O, network — Phase 1, unchanged"
+    },
+    {
+      "title": "vLLM engine",
+      "url": "/d/vllm-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "Unsplit engine vllm:* metrics — Phase 1, unchanged"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "NIXL KV transfer — what the hop cost",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "KV transfer latency — the disagg tax on TTFT",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.50, sum by (le) (rate(vllm:nixl_xfer_time_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "xfer p50"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:nixl_xfer_time_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "xfer p95"
+        },
+        {
+          "refId": "C",
+          "expr": "1000 * histogram_quantile(0.99, sum by (le) (rate(vllm:nixl_xfer_time_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "xfer p99"
+        },
+        {
+          "refId": "D",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:nixl_post_time_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "post (submit/queue) p95"
+        },
+        {
+          "refId": "E",
+          "expr": "1000 * avg(dynamo_component_router_kv_transfer_estimated_latency_seconds)",
+          "legendFormat": "router estimate"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "How long the KV cache took to move from the prefill card to the decode card, and how much of that was submit/queue time rather than wire time (`post`). A reference run on this hardware measured ~176 ms per transfer over 571 transfers with zero failures.\n\n`router estimate` is the router's own predicted transfer cost — what it believed when it chose the pair, against what the connector then measured. It is read as a gauge; if your Dynamo exports it as a histogram the series is empty, and the measured quantiles are the ones to trust either way.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=2&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "KV bytes transferred / s",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:nixl_bytes_transferred_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_bytes_transferred[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_bytes_transferred_sum[$__rate_interval])))",
+          "legendFormat": "bytes/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "Bps",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "KV volume on the link. Divide by the transfer rate panel to the right for bytes per transfer.\n\nThere is no xpumd PCIe counter to compare against on this host — hw_gpu_io_rate_bytes_per_second is not exported by v2.0.1 — and this number is the better one anyway: it counts the KV handoff specifically rather than all PCIe traffic.\n\nBandwidth, not correctness, is the open item on this link.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=3&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Transfer rate & fragmentation",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:nixl_xfer_time_seconds_count[$__rate_interval])))",
+          "legendFormat": "transfers/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (worker_id) (rate(vllm:nixl_num_descriptors_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_descriptors[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_descriptors_sum[$__rate_interval])))",
+          "legendFormat": "descriptors/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Prometheus carries no in-flight-transfer gauge, so an 'in-flight transfers' view is shown here as the completion rate plus how fragmented each transfer was.\n\nDescriptors per transfer climbing while bytes/s stays flat means the KV blocks are scattered — more, smaller DMAs for the same payload.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=4&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Transfer failures & worker liveness — must stay flat at zero",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:nixl_num_failed_transfers_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_failed_transfers[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_failed_transfers_sum[$__rate_interval])))",
+          "legendFormat": "failed transfers/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (worker_id) (rate(vllm:nixl_num_failed_notifications_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_failed_notifications[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_failed_notifications_sum[$__rate_interval])))",
+          "legendFormat": "failed notifications/s"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(max by (worker_id) (rate(vllm:nixl_num_kv_expired_reqs_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_kv_expired_reqs[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_num_kv_expired_reqs_sum[$__rate_interval])))",
+          "legendFormat": "KV expired before collection/s"
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (worker_type) (dynamo_component_router_worker_registered)",
+          "legendFormat": "workers registered — {{worker_type}}"
+        },
+        {
+          "refId": "E",
+          "expr": "count(count by (worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"}))",
+          "legendFormat": "workers live (v1.4.1-safe)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "The fault-injection panel from the test plan: kill the decoder mid-run and errors must appear and liveness must drop within one 5 s scrape.\n\n`workers registered` is the router's per-role liveness gauge — newer Dynamo than v1.4.1 exports it; `workers live` is the v1.4.1-safe equivalent, counted per worker_id from dynamo_component_inflight_requests, so at least one of the two is always populated.\n\nKV expiry means the decoder did not collect the KV in time — the prefill work was thrown away.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=5&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Did the hop pay off?",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "KV reuse — decode's KV from prefill, prefill's own prefix cache",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:external_prefix_cache_hits_total{dynamo_component=\"backend\"}[$__rate_interval]))) / (sum(max by (worker_id) (rate(vllm:external_prefix_cache_queries_total{dynamo_component=\"backend\"}[$__rate_interval]))) > 0)",
+          "legendFormat": "decode: KV received from prefill"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (worker_id) (rate(vllm:prefix_cache_hits_total{dynamo_component=\"prefill\"}[$__rate_interval]))) / (sum(max by (worker_id) (rate(vllm:prefix_cache_queries_total{dynamo_component=\"prefill\"}[$__rate_interval]))) > 0)",
+          "legendFormat": "prefill: prompt found in its prefix cache"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(max by (worker_id) (rate(vllm:external_prefix_cache_hits_total{dynamo_component=\"backend\"}[$__rate_interval])))",
+          "legendFormat": "decode KV hits/s"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(max by (worker_id) (rate(vllm:external_prefix_cache_queries_total{dynamo_component=\"backend\"}[$__rate_interval])))",
+          "legendFormat": "decode KV queries/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*/s$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Two different caches, one line each.\n\n`decode: KV received from prefill` is vLLM's EXTERNAL prefix-cache hit rate on the decode worker: the share of its KV that arrived through NIXL instead of being computed. ~100% means disaggregation works: decode computes no prompt itself. A drop means decode recomputed prompts.\n\n`prefill: prompt found in its prefix cache` is the prefill worker's own prefix cache, the same number as the Overview's Prefix-cache hit rate dial: high when prompts share a beginning, ~0% with unique prompts.\n\nNever add the two workers' external rates together: prefill's is always 0%, so the sum reads ~50% whatever happens.\n\nThe query rate is on the same panel on purpose, so a hit rate computed from three requests cannot masquerade as a trend.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=7&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Prefill work saved by transferred KV",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:request_prefill_kv_computed_tokens_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:request_prefill_kv_computed_tokens[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:request_prefill_kv_computed_tokens_sum[$__rate_interval])))",
+          "legendFormat": "KV-computed tokens/s (reused)"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (worker_id) (rate(vllm:prompt_tokens_total[$__rate_interval])))",
+          "legendFormat": "prompt tokens/s (prefill work done)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "vllm:request_prefill_kv_computed_tokens is prefill work AVOIDED because the KV already existed — the payoff side of the transfer whose cost the latency panel shows. Read it as a fraction of prompt tokens/s on the same axis: the closer the two lines, the less prefill compute the deployment is actually paying for.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 10
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=8&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Router KV hit rate — predicted vs measured",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(dynamo_component_router_kv_hit_rate_sum[$__rate_interval])) / (sum(rate(dynamo_component_router_kv_hit_rate_count[$__rate_interval])) > 0)",
+          "legendFormat": "predicted (router, kv mode)"
+        },
+        {
+          "refId": "B",
+          "expr": "label_replace(label_replace(dynamo_component_kv_cache_hit_rate, \"dyn_target\", \"$1\", \"instance\", \"(.*)\"), \"dyn_target\", \"$1\", \"pod\", \"(.+)\")",
+          "legendFormat": "measured — {{dynamo_component}} {{dyn_target}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Was the routing decision a good one? `predicted` is the overlap the KV router expected when it chose the worker; `measured` is the prefix-cache hit rate the worker actually achieved. A persistent gap means the router's index has drifted from reality — check the KV cache events panel below.\n\n`measured` is TRI-STATE: absent means the engine reported no measurement at all (no requests yet, or no prefix cache), which is NOT the same as 0. Never alert on == 0 here; use absent().",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 10
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-nixl?viewPanel=9&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Details · KV cache and KV routing: utilisation, blocks, routing overhead, cache events",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "panels": [
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "KV cache utilisation per worker",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (dynamo_component, dp_rank, dyn_card, dyn_role, node) (dynamo_component_gpu_cache_usage_percent{dyn_card!=\"\"})\n  * on(node, dyn_card) group_left(hw_name) (label_replace(max by (node, pci_bdf, hw_name) (gpu:utilization), \"dyn_card\", \"$1\", \"pci_bdf\", \"(.+)\") * 0 + 1)",
+              "legendFormat": "{{dyn_role}} · {{hw_name}} {{node}} · dp{{dp_rank}}"
+            },
+            {
+              "refId": "B",
+              "expr": "max by (dynamo_component, dp_rank, dyn_target) (label_replace(label_replace(dynamo_component_gpu_cache_usage_percent, \"dyn_target\", \"$1\", \"instance\", \"(.*)\"), \"dyn_target\", \"$1\", \"pod\", \"(.+)\"))\n  unless on() (max(dynamo_component_gpu_cache_usage_percent{dyn_card!=\"\"}))",
+              "legendFormat": "{{dynamo_component}} · {{dyn_target}} · dp{{dp_rank}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "NAMING TRAP: despite the `_percent` suffix this gauge is 0.0-1.0, not 0-100 — confirmed in lib/backend-common/src/metrics.rs, which sets it straight from the engine snapshot with no scaling. NVIDIA's own disagg dashboard renders it as 0-100 and is wrong; this panel uses percentunit.\n\nOnly decode / aggregated workers export it — prefill workers in disaggregated mode hand their KV straight over NIXL and keep no long-term cache. Above ~90% means requests are queueing on KV capacity.\n\nThe Overview dials the MAX across workers; this shows every one, because one hot worker among ten is a routing problem, not a capacity problem.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 0,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=11&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Total KV cache blocks per worker",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (dynamo_component, dp_rank, dyn_card, dyn_role, node) (dynamo_component_total_blocks{dyn_card!=\"\"})\n  * on(node, dyn_card) group_left(hw_name) (label_replace(max by (node, pci_bdf, hw_name) (gpu:utilization), \"dyn_card\", \"$1\", \"pci_bdf\", \"(.+)\") * 0 + 1)",
+              "legendFormat": "{{dyn_role}} · {{hw_name}} {{node}} · dp{{dp_rank}}"
+            },
+            {
+              "refId": "B",
+              "expr": "max by (dynamo_component, dp_rank, dyn_target) (label_replace(label_replace(dynamo_component_total_blocks, \"dyn_target\", \"$1\", \"instance\", \"(.*)\"), \"dyn_target\", \"$1\", \"pod\", \"(.+)\"))\n  unless on() (max(dynamo_component_total_blocks{dyn_card!=\"\"}))",
+              "legendFormat": "{{dynamo_component}} · {{dyn_target}} · dp{{dp_rank}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Capacity the engine allocated on the card. Cross-check against dynamo_frontend_model_total_kv_blocks in the Internals model-config panel.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 6,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=12&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 13,
+          "type": "timeseries",
+          "title": "Routing overhead per request",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_router_overhead_total_ms_sum[$__rate_interval])) / (sum(rate(dynamo_router_overhead_total_ms_count[$__rate_interval])) > 0)",
+              "legendFormat": "total avg"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(rate(dynamo_router_overhead_block_hashing_ms_sum[$__rate_interval])) / (sum(rate(dynamo_router_overhead_block_hashing_ms_count[$__rate_interval])) > 0)",
+              "legendFormat": "block_hashing avg"
+            },
+            {
+              "refId": "C",
+              "expr": "sum(rate(dynamo_router_overhead_seq_hashing_ms_sum[$__rate_interval])) / (sum(rate(dynamo_router_overhead_seq_hashing_ms_count[$__rate_interval])) > 0)",
+              "legendFormat": "seq_hashing avg"
+            },
+            {
+              "refId": "D",
+              "expr": "sum(rate(dynamo_router_overhead_indexer_find_matches_ms_sum[$__rate_interval])) / (sum(rate(dynamo_router_overhead_indexer_find_matches_ms_count[$__rate_interval])) > 0)",
+              "legendFormat": "indexer_find_matches avg"
+            },
+            {
+              "refId": "E",
+              "expr": "sum(rate(dynamo_router_overhead_scheduling_ms_sum[$__rate_interval])) / (sum(rate(dynamo_router_overhead_scheduling_ms_count[$__rate_interval])) > 0)",
+              "legendFormat": "scheduling avg"
+            },
+            {
+              "refId": "F",
+              "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_router_overhead_total_ms_bucket[$__rate_interval])))",
+              "legendFormat": "total p90"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Cost of the routing decision itself, already in milliseconds. Only created when the frontend runs --router-mode kv; absent otherwise, so an empty panel here is expected on a plain round-robin frontend.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 12,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=13&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "KV cache events applied to the router index",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (event_type, status) (rate(dynamo_component_kv_cache_events_applied[$__rate_interval]))",
+              "legendFormat": "{{event_type}} / {{status}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Workers publish KV store/remove/clear events; the router applies them to its radix tree. Anything other than status=\"ok\" (parent_block_not_found, invalid_block, capacity_exhausted…) means the router's index is drifting from reality and its hit-rate predictions will be wrong — which is what the predicted-vs-measured panel above would show.\n\nAppears only when --router-kv-overlap-score-credit > 0. The scripts in this repo do not set it, so expect this panel empty unless you start with FRONTEND_ARGS=\"--router-kv-overlap-score-credit 1\".",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 18,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=14&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "Details · per-card hardware — PREFILL ${prefill_card:text} vs DECODE ${decode_card:text} — is the asymmetry real? (xpumd, Phase 1 rules)",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "panels": [
+        {
+          "id": 16,
+          "type": "timeseries",
+          "title": "Compute and copy engines — prefill vs decode",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:compute_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "compute · PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "B",
+              "expr": "gpu:compute_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "compute · DECODE · ${decode_card:text}"
+            },
+            {
+              "refId": "C",
+              "expr": "gpu:copy_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "copy · PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "D",
+              "expr": "gpu:copy_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "copy · DECODE · ${decode_card:text}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Share of time each card's COMPUTE and COPY engine groups had work (gpu:compute_utilization, gpu:copy_utilization: xpumd's compute-all and copy-all groups). Busy time, not arithmetic throughput.\n\nWhat a healthy P/D run looks like on Arc Pro B70, measured: the DECODE card's compute engines stay near 100% busy for the whole run (decode is memory-bound, so the engines are occupied while they wait on memory). The PREFILL card's compute follows prompt work: low when prompts are prefix-cached, near 100% for long uncached prompts.\n\nThe decode card's copy engines (~55-60% busy) follow decode token generation, NOT the KV transfer: they were lowest (21%) when NIXL moved the most (~32 MB/s). Read the KV hop from the transfer-time and bytes panels in the row above.\n\nNot gpu:utilization: that is xpumd's all-engines counter, which read 17% on a decode card whose compute engines were ~100% busy.\n\nSelected by PCI address through the card variables, never by hw_name, because xpumd reports the same card as gpu-1, mem-1, temp-1 and engine-2-compute-all. pci_bdf is the only reliable join key.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 26
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=16&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "type": "timeseries",
+          "title": "VRAM % — prefill vs decode",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:memory_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "B",
+              "expr": "gpu:memory_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "DECODE · ${decode_card:text}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The mirror image of the compute panel: the DECODE card should hold VRAM high and steady for the whole generation, while the prefill card sawtooths — climbing as it writes KV, releasing once NIXL hands the blocks over.\n\nA prefill card pinned high means transfers are not draining.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 26
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=17&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "type": "timeseries",
+          "title": "Power (W) — prefill vs decode",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:power_watts{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "B",
+              "expr": "gpu:power_watts{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "DECODE · ${decode_card:text}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "watt",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Its own panel rather than a second axis on the utilisation panels: watts and ratios do not share a scale, and a right-hand axis makes them look as though they cross.\n\nThis is also the closest available read on the decode card's bandwidth-bound character — xpumd v2.0.1 exports no hw_memory_bandwidth_utilization_ratio, so there is no bandwidth series to plot on this hardware.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 26
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=18&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "VRAM held per card — KV residency",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:memory_used_bytes{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "B",
+              "expr": "gpu:memory_used_bytes{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "DECODE · ${decode_card:text}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "bytes",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Absolute VRAM in bytes for the two P/D cards, beside the percentage view above — this is the one to quote when sizing, since 96% of a B70 and 96% of a B50 are different numbers.\n\nIn disaggregated serving most of the growth is KV.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 33
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=19&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Energy per output token",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(max by (node, pci_bdf) (rate(hw_energy_joules_total{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}[$__rate_interval]) or rate(hw_energy_joules_total{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}[$__rate_interval])))\n/ (sum(rate(dynamo_frontend_output_tokens_total{model=~\"$model\"}[$__rate_interval])) > 0)",
+              "legendFormat": "joules / output token"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "joule",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Cumulative card energy per token actually delivered to a client — the efficiency number a P/D deployment has to justify itself on.\n\n`max by (node, pci_bdf)` picks the card-level energy counter without depending on xpumd's sensor-location label, so it does not silently double-count package and card sensors.\n\nNO DATA WHILE IDLE: with no tokens there is nothing to divide by, so the line stops instead of drawing standing power as if it were J/token.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 33
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=20&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "Thermals — GPU and VRAM temperature",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:temperature_gpu{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "GPU · PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "B",
+              "expr": "gpu:temperature_gpu{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "GPU · DECODE · ${decode_card:text}"
+            },
+            {
+              "refId": "C",
+              "expr": "gpu:temperature_memory{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "legendFormat": "VRAM · PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "D",
+              "expr": "gpu:temperature_memory{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "legendFormat": "VRAM · DECODE · ${decode_card:text}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "celsius",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Its own panel in °C rather than a right-hand axis on the throttling panel below — one axis per panel, so nothing has to be mentally rescaled.\n\nTemperature is the cause; the throttle flag below is the effect that costs you throughput. Watch them together.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 33
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=21&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "Throttling — the flag, and the clock it cost",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (node, pci_bdf) (hw_frequency_throttle_status{hw_frequency_domain=\"gpu\",node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"})",
+              "legendFormat": "throttled (1 = yes) · PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "B",
+              "expr": "max by (node, pci_bdf) (hw_frequency_throttle_status{hw_frequency_domain=\"gpu\",node=~\"$decode_node\",pci_bdf=\"$decode_card\"})",
+              "legendFormat": "throttled (1 = yes) · DECODE · ${decode_card:text}"
+            },
+            {
+              "refId": "C",
+              "expr": "gpu:frequency_hz{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}\n/ on(node, pci_bdf) group_left() max by (node, pci_bdf) (hw_frequency_limit_hertz{hw_frequency_domain=\"gpu\",node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"} or on(node, pci_bdf) hw_frequency_limit_hertz{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"})",
+              "legendFormat": "clock / limit · PREFILL · ${prefill_card:text}"
+            },
+            {
+              "refId": "D",
+              "expr": "gpu:frequency_hz{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}\n/ on(node, pci_bdf) group_left() max by (node, pci_bdf) (hw_frequency_limit_hertz{hw_frequency_domain=\"gpu\",node=~\"$decode_node\",pci_bdf=\"$decode_card\"} or on(node, pci_bdf) hw_frequency_limit_hertz{node=~\"$decode_node\",pci_bdf=\"$decode_card\"})",
+              "legendFormat": "clock / limit · DECODE · ${decode_card:text}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "percentunit",
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "hw_frequency_throttle_status IS exported by xpumd v2.0.1 — verified live on the B70 host 2026-09-03, reading 0 on both cards. Earlier notes said it was removed in v2.0.0; that is wrong for this exporter, so the throttle flag is read directly instead of inferred.\n\nThe `gpu` frequency domain only — xpumd also reports media and memory domains, which would otherwise triple every series. Joined on (node, pci_bdf) because the throttle gauge labels the card `freq-2`, not `gpu-0`.\n\n`clock / limit` is the corroborating signal, and it shares this panel legitimately: a 0/1 flag and a 0-1 ratio are the same scale. A ratio falling while temperature climbs is throttling even if the flag misses it.\n\nThis matters for P/D specifically: the two cards run different duty cycles, so one can throttle while the other idles — and a throttled prefill card looks exactly like an undersized one on every other panel.",
+          "gridPos": {
+            "h": 6,
+            "w": 24,
+            "x": 0,
+            "y": 40
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-nixl?viewPanel=22&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

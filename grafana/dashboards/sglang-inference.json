@@ -1,0 +1,1181 @@
+{
+  "uid": "sglang-inference",
+  "title": "SGLang Inference — Single Node",
+  "tags": [
+    "sglang",
+    "inference"
+  ],
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "id": null,
+  "schemaVersion": 39,
+  "templating": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "vLLM Inference",
+      "url": "/d/vllm-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "vLLM engines"
+    },
+    {
+      "title": "Quickview",
+      "url": "/d/xpumd-quickview",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "GPU + engines quickview"
+    },
+    {
+      "title": "GPU Dashboard",
+      "url": "/d/xpumd-single-node",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "GPU metrics"
+    },
+    {
+      "title": "System Resources",
+      "url": "/d/system-resources",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "CPU/RAM/Disk"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "SGLang Inference Metrics",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "title": "Models → Port",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Every SGLang engine that ran in the selected time range, not only the ones running now. Last seen reads \"now\" for a running engine. Serving mode is the engine's latest tag in the range.",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "job": true
+            },
+            "renameByName": {
+              "model_name": "Model",
+              "instance": "Endpoint (host:port)",
+              "serving_mode": "Serving mode",
+              "dyn_role": "Role",
+              "pod": "Pod",
+              "node": "Node",
+              "Value": "Last seen"
+            },
+            "indexByName": {
+              "model_name": 0,
+              "instance": 1,
+              "serving_mode": 2,
+              "dyn_role": 3,
+              "pod": 4,
+              "node": 5,
+              "Value": 6
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Last seen",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(1000 * max by (instance, job, pod, node, model_name, dyn_role) (max_over_time(timestamp(sglang:num_running_reqs)[$__range:15s])) * on(instance, job) group_left(serving_mode) (0 * topk by (instance, job) (1, max by (instance, job, serving_mode) (max_over_time(timestamp(sglang:engine_serving_mode)[$__range:15s]))) + 1)) or (1000 * max by (instance, job, pod, node, model_name, dyn_role) (max_over_time(timestamp(sglang:num_running_reqs)[$__range:15s])) unless on(instance, job) (0 * topk by (instance, job) (1, max by (instance, job, serving_mode) (max_over_time(timestamp(sglang:engine_serving_mode)[$__range:15s]))) + 1))",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=2&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Requests Running",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 0,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:num_running_reqs)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:num_running_reqs)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Requests the engine is processing now (sglang:num_running_reqs). At --max-running-requests the engine is full.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=3&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Requests Waiting (Queue)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 6,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:num_queue_reqs)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:num_queue_reqs)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Requests waiting to start (sglang:num_queue_reqs). Should be 0; growing means more traffic than the engine can take.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=4&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "KV Cache Usage %",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 12,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          },
+          "unit": "percentunit",
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:token_usage)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:token_usage)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Share of the KV cache pool in use (sglang:token_usage). Near 100%: no room for more context, requests wait or are retracted.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=5&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Tokens/sec (Generation)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 18,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          },
+          "unit": "tok/s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:generation_tokens_total[1m]))) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:generation_tokens_total[1m]))) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Output tokens per second (sglang:generation_tokens_total).",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=6&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Tokens per Request (avg)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((rate(sglang:generation_tokens_histogram_sum[1m]) / rate(sglang:generation_tokens_histogram_count[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:generation_tokens_histogram_sum[1m]) / rate(sglang:generation_tokens_histogram_count[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}} (output)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "((rate(sglang:prompt_tokens_histogram_sum[1m]) / rate(sglang:prompt_tokens_histogram_count[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:prompt_tokens_histogram_sum[1m]) / rate(sglang:prompt_tokens_histogram_count[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}} (input)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Average prompt (input) and answer (output) tokens per request: the shape of the traffic.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=7&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Prefix cache hit rate",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          },
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:prefill_effective_tokens_total{mode=~\".*_hit\"}[1m])) / (sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:prefill_effective_tokens_total[1m])) > 0)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:prefill_effective_tokens_total{mode=~\".*_hit\"}[1m])) / (sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:prefill_effective_tokens_total[1m])) > 0)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Share of prompt tokens served from SGLang's RadixAttention prefix cache instead of being computed, over the window (SGLang's recipe: *_hit / all modes of sglang:prefill_effective_tokens_total). High when requests share a prefix — system prompt, chat history; 0% for unrelated prompts.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=8&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Queue time p95",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:queue_time_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:queue_time_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Time a request waits in the scheduler before its first forward pass (sglang:queue_time_seconds). Climbs before TTFT does when the engine saturates.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=9&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Time to First Token (TTFT)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "panels": []
+    },
+    {
+      "id": 11,
+      "title": "TTFT p50",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:time_to_first_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:time_to_first_token_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=11&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "TTFT p95",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:time_to_first_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:time_to_first_token_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=12&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "TTFT p99",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 21
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:time_to_first_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:time_to_first_token_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=13&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "End-to-End Request Latency",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "title": "E2E Latency p50",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 29
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:e2e_request_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:e2e_request_latency_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=15&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "E2E Latency p95",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 29
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:e2e_request_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:e2e_request_latency_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=16&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "E2E Latency p99",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 29
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:e2e_request_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:e2e_request_latency_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=17&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Inter-Token Latency (ITL)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "panels": []
+    },
+    {
+      "id": 19,
+      "title": "ITL p50",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 37
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:inter_token_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:inter_token_latency_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=19&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "ITL p95",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 37
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:inter_token_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:inter_token_latency_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=20&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "ITL p99",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 37
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:inter_token_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:inter_token_latency_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=21&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "SGLang engine",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 44
+      },
+      "panels": []
+    },
+    {
+      "id": 23,
+      "title": "Token work: computed vs cached vs decode",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 45
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          },
+          "unit": "tok/s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum by (instance, job, model_name, engine_type, dyn_role, pod, node, mode) (rate(sglang:realtime_tokens_total[1m]))) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((sum by (instance, job, model_name, engine_type, dyn_role, pod, node, mode) (rate(sglang:realtime_tokens_total[1m]))) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{mode}} · {{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Where the GPU's token work goes (sglang:realtime_tokens_total): prefill_compute = prompt tokens computed, prefill_cache = prompt tokens taken from the prefix cache (free), decode = output tokens generated.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=23&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "title": "KV cache tokens: used vs capacity",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 45
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:kv_used_tokens)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:kv_used_tokens)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "used · {{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:max_total_num_tokens)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:max_total_num_tokens)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "capacity · {{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Token slots in use in the KV cache pool against the pool size (sglang:kv_used_tokens, sglang:max_total_num_tokens). The pool is set by --mem-fraction-static.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=24&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "title": "Retracted requests",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 45
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          },
+          "min": 0
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:num_retracted_reqs)) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((max without (tp_rank, pp_rank, moe_ep_rank, pid) (sglang:num_retracted_reqs)) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Requests SGLang pulled back out of the batch because the KV cache ran out (sglang:num_retracted_reqs); they are recomputed later. Should be 0: non-zero means the KV cache is too small for the load.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=25&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "title": "Time per Output Token (TPOT)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 52
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 10
+          },
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:request_time_per_output_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:request_time_per_output_token_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "p50 · {{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(sglang:request_time_per_output_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((rate(sglang:request_time_per_output_token_seconds_bucket[1m])) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")))",
+          "legendFormat": "p95 · {{model_name}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Per request, (finish − first token) ÷ (output tokens − 1) (sglang:request_time_per_output_token_seconds): a request's average typing speed, where ITL is each gap.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=26&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "title": "Requests completed /s",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 52
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20
+          },
+          "unit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:num_requests_total[1m]))) * on(instance, job) group_left(serving_mode) sglang:engine_serving_mode) or label_replace(((sum by (instance, job, model_name, engine_type, dyn_role, pod, node) (rate(sglang:num_requests_total[1m]))) unless on(instance, job) sglang:engine_serving_mode), \"serving_mode\", \"standalone\", \"instance\", \".*\")",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "description": "Requests finished per second (sglang:num_requests_total).",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/sglang-inference?viewPanel=27&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    }
+  ]
+}

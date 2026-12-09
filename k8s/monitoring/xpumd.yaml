@@ -1,0 +1,132 @@
+# xpumd on every GPU node: the Kubernetes form of the Docker xpumd service (docker-compose.yml).
+# Same image, same receiver, same port, so the same recording rules and dashboards read it.
+#
+#   kubectl apply -f k8s/monitoring/xpumd.yaml
+#   kubectl -n monitoring get pods -l app.kubernetes.io/name=xpumd -o wide
+#
+# Prometheus finds it with the xpumd-k8s job (prometheus/prometheus-k8s.yml): one target per node,
+# <InternalIP>:9471, labelled node. Run it OR the Docker xpumd on a host, never both: each would
+# report every card, so every card would be counted twice.
+#
+# The cards. A normal DRA claim would reserve a GPU and keep it from vLLM. This one asks for every
+# gpu.intel.com device on the node with adminAccess, DRA's mode for monitoring agents: it sees cards
+# that other pods hold, and holds none of them. It needs the DRAAdminAccess feature (beta, on by
+# default since Kubernetes 1.34) and a namespace labelled resource.kubernetes.io/admin-access.
+# If the GPU driver does not honour adminAccess, xpumd starts and reports no cards; fall back to
+# the commented `privileged: true` and a hostPath /dev/dri mount, which is what Docker's
+# `devices: /dev/dri` amounts to.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    resource.kubernetes.io/admin-access: "true"
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: xpumd-all-gpus
+  namespace: monitoring
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpus
+        exactly:
+          deviceClassName: gpu.intel.com
+          allocationMode: All
+          adminAccess: true
+---
+# The Docker config, with two changes: the exporter listens on the node's own address, so a
+# Prometheus elsewhere in the cluster can reach it; and the collector's own metrics (nothing scrapes
+# them) use 8890, not Docker's 8889, so this pod starts while the Docker xpumd still runs during the
+# switch: both are on the host network.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xpumd-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    receivers:
+      intelxpu:
+        collection_interval: 5s
+        initial_delay: 1s
+        sampling_interval: 1s
+    processors:
+      intelxpustatus: {}
+    exporters:
+      prometheus:
+        endpoint: "${env:NODE_IP}:9471"
+    service:
+      telemetry:
+        metrics:
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: "127.0.0.1"
+                    port: 8890
+      pipelines:
+        metrics:
+          receivers: [intelxpu]
+          processors: [intelxpustatus]
+          exporters: [prometheus]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: xpumd
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: xpumd}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: xpumd}
+    spec:
+      # Never calls the Kubernetes API, so it gets no service-account token.
+      automountServiceAccountToken: false
+      # Host network, as on Docker: the exporter is reached at the node's address.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # GPU nodes only. Set this to a label your GPU nodes carry (e.g. from Node Feature
+      # Discovery: intel.feature.node.kubernetes.io/gpu: "true"); without it, xpumd runs on every
+      # node and the claim stays pending where there is no GPU.
+      # nodeSelector: {intel.feature.node.kubernetes.io/gpu: "true"}
+      resourceClaims:
+      - name: gpus
+        resourceClaimTemplateName: xpumd-all-gpus
+      containers:
+      - name: xpumd
+        image: ghcr.io/intel/xpumanager/xpumd:v2.0.1@sha256:50945a310e3d24217cdb086811c2d613936346db9f90cbbc31b0eb2fc9040ab9
+        args: ["--config", "/etc/xpumd/config.yaml"]
+        env:
+        - name: NODE_IP
+          valueFrom: {fieldRef: {fieldPath: status.hostIP}}
+        ports:
+        - {name: metrics, containerPort: 9471}
+        # Root + SYS_ADMIN, as on Docker: Level Zero needs the PMU access SYS_ADMIN gates.
+        securityContext:
+          runAsUser: 0
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+            add: [SYS_ADMIN]
+          # The same default filter Docker applies to the Docker xpumd; it lets perf_event_open through
+          # for a process holding SYS_ADMIN.
+          seccompProfile: {type: RuntimeDefault}
+          # privileged: true      # fallback, see the header
+        resources:
+          claims: [{name: gpus}]
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {memory: 256Mi}
+        volumeMounts:
+        - {name: config, mountPath: /etc/xpumd, readOnly: true}
+        # - {name: dri, mountPath: /dev/dri}   # fallback, with privileged: true
+      volumes:
+      - name: config
+        configMap: {name: xpumd-config}
+      # - name: dri
+      #   hostPath: {path: /dev/dri}

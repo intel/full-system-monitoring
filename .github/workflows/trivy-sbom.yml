@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - docker-compose.yml
+      - "k8s/**"
+      - "docker/**"
       - .github/workflows/trivy-sbom.yml
   workflow_dispatch: # Allows you to trigger this manually from the Actions tab
 
@@ -32,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     # A missing or busy runner would otherwise let this job queue silently and
     # forever instead of failing, so put a bound on it.
-    timeout-minutes: 20
+    timeout-minutes: 45        # the vllm-openai-xpu base image alone is many GB
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -73,16 +75,29 @@ jobs:
           # cache location, and Trivy writes here before it writes the SBOM.
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
         run: |
-          # 1. Grab all 'image:' declarations from the compose file.
+          # 1. Grab all 'image:' declarations from the compose file and from the
+          #    Kubernetes manifests, which deploy images the compose file does not
+          #    (the card labeler's python image, for one).
           #
           # grep -oE, not -oP: PCRE is a GNU grep extension and is absent from
           # busybox, so -P silently makes this job runner-dependent. -E is in
           # POSIX and works everywhere; sed strips the key and any quotes.
-          IMAGES=$(grep -oE '^[[:space:]]*image:[[:space:]]*[^[:space:]]+' docker-compose.yml \
-            | sed -E 's/^[[:space:]]*image:[[:space:]]*//; s/^["'"'"']//; s/["'"'"']$//')
+          # xpu-dynamo is built locally (docker/Dockerfile.xpu-dynamo) and is in no
+          # registry, so there is nothing to pull: it is left out here. Its base image
+          # (the Dockerfile's FROM) is pulled from a registry, so that one is scanned.
+          IMAGES=$( { grep -hoE '^[[:space:]]*image:[[:space:]]*[^[:space:]]+' docker-compose.yml
+                      if [ -d k8s ]; then
+                        find k8s -name '*.yaml' -exec grep -hoE '^[[:space:]]*image:[[:space:]]*[^[:space:]]+' {} + || true
+                      fi
+                      if [ -d docker ]; then
+                        find docker -name 'Dockerfile*' -exec grep -hoE '^FROM[[:space:]]+[^[:space:]]+' {} + \
+                          | sed -E 's/^FROM[[:space:]]+/image: /' || true
+                      fi; } \
+            | sed -E 's/^[[:space:]]*image:[[:space:]]*//; s/^["'"'"']//; s/["'"'"']$//' \
+            | grep -v '^xpu-dynamo:' | sort -u)
 
           if [ -z "$IMAGES" ]; then
-            echo "::error::no image: entries found in docker-compose.yml"
+            echo "::error::no image: entries found in docker-compose.yml, k8s/ or docker/"
             exit 1
           fi
           echo "Images to scan:"
@@ -108,7 +123,7 @@ jobs:
             fi
 
             # Format the filename safely (e.g., redis:latest -> redis_latest)
-            safe_name=$(echo "$img" | tr '/:' '_')
+            safe_name=$(echo "$img" | tr '/:@' '___')
             out="sbom-exports/${safe_name}.spdx.json"
 
             echo "Generating clean SPDX SBOM for $img..."
@@ -163,9 +178,18 @@ jobs:
               return hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()
 
           packages, files, rels, describes, creators = {}, {}, [], [], set()
+          # Packages point at LicenseRef-* ids that each source document defines in
+          # hasExtractedLicensingInfos. Without them the merged file fails SPDX
+          # validation ("Unrecognized license reference"). Trivy's ids are content
+          # hashes, so one id means one text; keep each once.
+          licenses = {}
           for i, path in enumerate(srcs):
               d = json.load(open(path))
               creators.update(d.get("creationInfo", {}).get("creators", []))
+              for lic in d.get("hasExtractedLicensingInfos", []):
+                  old = licenses.setdefault(lic["licenseId"], lic)
+                  if fp(old) != fp(lic):
+                      raise SystemExit("::error::license id %s has two different texts" % lic["licenseId"])
               idmap = {}
               for p in d.get("packages", []):
                   pid = p["SPDXID"]
@@ -213,6 +237,7 @@ jobs:
                   "creators": sorted(creators) + ["Tool: trivy-sbom-workflow"],
                   "created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               },
+              "hasExtractedLicensingInfos": sorted(licenses.values(), key=lambda l: l["licenseId"]),
               "packages": list(packages.values()),
               "files": list(files.values()),
               "relationships": [
@@ -224,9 +249,9 @@ jobs:
           }
           with open(OUT, "w") as fh:
               json.dump(doc, fh, indent=2)
-          print("  %s: %d images, %d packages, %d files, %d relationships"
+          print("  %s: %d images, %d packages, %d files, %d relationships, %d extracted licenses"
                 % (OUT, len(describes), len(doc["packages"]), len(doc["files"]),
-                   len(doc["relationships"])))
+                   len(doc["relationships"]), len(doc["hasExtractedLicensingInfos"])))
           PYSCRIPT
 
       - name: Save Clean SPDX Artifacts

@@ -1,0 +1,59 @@
+# Read-only identity for a Prometheus that runs OUTSIDE the cluster (the Docker stack in
+# this repo) to discover Dynamo pods, plain vLLM pods and every node. A Prometheus inside
+# the cluster does not need this file: see podmonitor-dynamo.yaml and podmonitor-vllm.yaml.
+#
+#   kubectl apply -f k8s/monitoring/prometheus-rbac.yaml
+#   mkdir -p prometheus/k8s
+#   kubectl -n monitoring get secret prometheus-sd-token -o jsonpath='{.data.token}'  | base64 -d > prometheus/k8s/token
+#   kubectl -n monitoring get secret prometheus-sd-token -o jsonpath='{.data.ca\.crt}' | base64 -d > prometheus/k8s/ca.crt
+#
+# then follow docs/PHASE2-DESIGN.md. prometheus/k8s/ is gitignored — the token is a credential.
+#
+# list/watch on pods (dynamo-k8s, vllm-k8s jobs) and nodes (xpumd-k8s, node-k8s jobs), nothing else.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  # Every file in this directory declares the namespace the same way: kubectl apply would otherwise
+  # drop the label xpumd.yaml's adminAccess claim needs. See xpumd.yaml.
+  labels:
+    resource.kubernetes.io/admin-access: "true"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus-sd
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-sd
+rules:
+- apiGroups: [""]
+  resources: ["pods", "nodes"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-sd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-sd
+subjects:
+- kind: ServiceAccount
+  name: prometheus-sd
+  namespace: monitoring
+---
+# A long-lived token, populated by the control plane.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prometheus-sd-token
+  namespace: monitoring
+  annotations:
+    kubernetes.io/service-account.name: prometheus-sd
+type: kubernetes.io/service-account-token

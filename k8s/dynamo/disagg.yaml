@@ -1,0 +1,227 @@
+# Dynamo P/D on Kubernetes, ONE CARD PER ROLE: a prefill worker on one GPU, a decode worker on another.
+#
+#   kubectl apply -f k8s/dynamo/disagg.yaml
+#   kubectl -n dynamo get pods -o wide -L nvidia.com/dynamo-component-type,monitoring.intel.com/dyn-card
+#
+# Nothing here names a card or a role for monitoring. Each worker asks DRA for any free gpu.intel.com
+# device (the gpu-any template below). DRA gives each claim its own card, so prefill's compute work and
+# decode's memory-bandwidth work never share a GPU, and the KV cache really crosses between cards
+# over NIXL. Then:
+#   role  the dynamo-k8s scrape job reads it from the operator's nvidia.com/dynamo-component-type
+#         label (prefill / decode / frontend)
+#   card  the card labeler (k8s/monitoring/card-labeler.yaml) reads which card each pod's claim was
+#         given and labels the pod monitoring.intel.com/dyn-card; the dashboards' Prefill / Decode
+#         card dropdowns follow it
+# so the same manifest works on any node, with any free cards, and after a restart that moves a worker
+# to another card. See docs/PHASE2-DESIGN.md.
+#
+# VALUES TO EDIT for your cluster (the ones below are the test host's: one node, 2 x Arc Pro B70):
+#   hf-cache hostPath   a node directory holding the model's Hugging Face cache
+#                       (HF_HUB_OFFLINE=1: the pods never download), on every node a
+#                       worker can land on. Default /var/lib/hf-cache
+#   --model             and --gpu-memory-utilization / --max-model-len to suit your cards
+#   image               xpu-dynamo:phase2 must be in each node's containerd (see below)
+# No card addresses: DRA picks the cards and the card labeler reports them.
+#
+# To pin a worker to one card anyway, give it its own ResourceClaim with a selector, e.g.
+#   selectors: [{cel: {expression: 'device.attributes["gpu.intel.com"].pciAddress == "0000:18:00.0"'}}]
+# and use resourceClaimName instead of resourceClaimTemplateName. The labeler labels it all the same.
+#
+# The DRA driver cannot see Docker tenants, so it will happily hand out a card a Docker vLLM is using:
+# check `xpu-smi stats -d <n>` first on a shared host.
+#
+# Image: xpu-dynamo:phase2 (docker/Dockerfile.xpu-dynamo), imported into containerd:
+#   docker save xpu-dynamo:phase2 | sudo ctr -n k8s.io images import -
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dynamo
+---
+# None of these pods authenticates a caller: the frontend's OpenAI API (:8000), the workers' system
+# port, NIXL and the prefill worker's KV-event publisher (tcp://*:20081). So only this namespace (the
+# frontend, the workers and the KV path between them), the Dynamo platform's and the monitoring
+# namespace (Prometheus) may connect.
+# - Clients in another namespace: add it under `from`.
+# - A Prometheus on a node's host network (the Docker stack) is node traffic, which CNIs let reach that
+#   node's own pods; scraping across nodes needs an ipBlock with the node addresses.
+# - Flannel does not enforce NetworkPolicy: there this object is inert and the ports are open to every
+#   pod in the cluster. Use a CNI that enforces it (Calico, Cilium) wherever other tenants run pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-from-namespace-and-monitoring
+  namespace: dynamo
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [monitoring, dynamo-system]
+---
+# Lets the card labeler (k8s/monitoring/card-labeler.yaml) label pods in this namespace with the card
+# DRA gave them. Its rights stop at this namespace; delete this to opt out.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: card-labeler
+  namespace: dynamo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: card-labeler
+subjects:
+- kind: ServiceAccount
+  name: card-labeler
+  namespace: monitoring
+---
+# Any free card. One claim per pod, so the two workers get two different cards.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-any
+  namespace: dynamo
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpu
+        exactly:
+          deviceClassName: gpu.intel.com
+---
+apiVersion: nvidia.com/v1beta1
+kind: DynamoGraphDeployment
+metadata:
+  name: vllm-disagg
+  namespace: dynamo
+spec:
+  backendFramework: vllm
+  # Propagated to every pod. Relabeled to dyn_stack, which keeps this stack apart from
+  # the Docker ones on the same Prometheus.
+  labels:
+    monitoring.intel.com/dyn-stack: vllm-k8s
+  env:
+  - name: HF_HUB_OFFLINE
+    value: "1"
+  components:
+
+  - name: Frontend
+    type: frontend
+    replicas: 1
+    podTemplate:
+      spec:
+        containers:
+        - name: main
+          image: xpu-dynamo:phase2
+          imagePullPolicy: Never
+          # Least privilege. The GPU comes from the DRA claim, which gives the pod its own /dev/dri, so
+          # nothing here needs a capability. The image runs as root (its paths are under /root), which
+          # without capabilities cannot override file permissions or touch the host.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          command: ["python3", "-m", "dynamo.frontend"]
+          # kv, not round-robin: in disaggregated mode the other routers fall back to
+          # the synchronous prefill path.
+          args: ["--http-port", "8000", "--router-mode", "kv"]
+
+  - name: VllmPrefillWorker
+    type: prefill
+    replicas: 1
+    sharedMemorySize: 16Gi
+    podTemplate:
+      spec:
+        resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: gpu-any
+        volumes:
+        - name: hf-cache
+          hostPath:
+            path: /var/lib/hf-cache
+            type: Directory
+        containers:
+        - name: main
+          image: xpu-dynamo:phase2
+          imagePullPolicy: Never
+          # The vLLM workers: the same, minus the seccomp filter. oneCCL shares GPU memory handles between
+          # processes with pidfd_open/pidfd_getfd, which RuntimeDefault blocks; its fallback then needs a
+          # device directory the pod does not have, and the engine dies at start with "opendir failed:
+          # could not open device directory" (verified on the B70 host, 2026-11-02). Capabilities stay
+          # dropped and privilege escalation off; only the syscall filter is the runtime's Unconfined default.
+          securityContext: &vllm-worker
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          command: ["python3", "-m", "dynamo.vllm"]
+          args:
+          - --model=Qwen/Qwen3-0.6B
+          - --disaggregation-mode=prefill
+          # kv_buffer_device=cpu: stage the KV in host memory. UCX here has no ze_ipc, and it sees two pods
+          # as two nodes, so device-memory writes fall back to software emulation over TCP (~2 s for a
+          # 1,000-token prompt). Host to host goes zero-copy: ~75 ms for the same 110 MB.
+          - --kv-transfer-config={"kv_connector":"NixlConnector","kv_role":"kv_both","kv_buffer_device":"cpu"}
+          - --kv-events-config={"publisher":"zmq","topic":"kv-events","endpoint":"tcp://*:20081","enable_kv_cache_events":true}
+          # Two engines on one 32 GB card that other tenants already use: 0.15 each
+          # (~4.8 GB) is ample for a 0.6B model at this context length.
+          - --gpu-memory-utilization=0.15
+          - --enforce-eager
+          - --max-model-len=4096
+          - --max-num-seqs=4
+          # The XPU env vLLM + NIXL need on Arc (oneCCL over sockets, UCX transports).
+          # Each pod has its own IP, so no host-network side-channel settings are needed.
+          env: &xpu-env
+          - {name: CCL_ZE_IPC_EXCHANGE, value: sockets}
+          - {name: CCL_ATL_TRANSPORT, value: ofi}
+          - {name: VLLM_WORKER_MULTIPROC_METHOD, value: spawn}
+          - {name: UCX_MEMTYPE_CACHE, value: "n"}
+          - {name: UCX_TLS, value: "ze_copy,tcp,sm"}
+          - {name: UCX_RCACHE_MAX_UNRELEASED, value: "1024"}
+          resources:
+            claims:
+            - name: gpu
+          volumeMounts:
+          - name: hf-cache
+            mountPath: /root/.cache/huggingface
+            readOnly: true          # HF_HUB_OFFLINE=1: the model is only read
+
+  - name: VllmDecodeWorker
+    type: decode
+    replicas: 1
+    sharedMemorySize: 16Gi
+    podTemplate:
+      spec:
+        resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: gpu-any
+        volumes:
+        - name: hf-cache
+          hostPath:
+            path: /var/lib/hf-cache
+            type: Directory
+        containers:
+        - name: main
+          image: xpu-dynamo:phase2
+          imagePullPolicy: Never
+          securityContext: *vllm-worker
+          command: ["python3", "-m", "dynamo.vllm"]
+          args:
+          - --model=Qwen/Qwen3-0.6B
+          - --disaggregation-mode=decode
+          - --kv-transfer-config={"kv_connector":"NixlConnector","kv_role":"kv_both","kv_buffer_device":"cpu"}
+          - --gpu-memory-utilization=0.15
+          - --enforce-eager
+          - --max-model-len=4096
+          - --max-num-seqs=4
+          env: *xpu-env
+          resources:
+            claims:
+            - name: gpu
+          volumeMounts:
+          - name: hf-cache
+            mountPath: /root/.cache/huggingface
+            readOnly: true          # HF_HUB_OFFLINE=1: the model is only read

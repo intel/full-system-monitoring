@@ -10,3 +10,7 @@
 
 # Local compose overrides can carry host-specific paths and credentials.
 docker-compose.override.yml
+__pycache__/
+
+# Kubernetes service-account token and CA for the k8s scrape jobs — a credential.
+prometheus/k8s/

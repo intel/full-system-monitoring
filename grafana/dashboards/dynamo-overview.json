@@ -1,0 +1,4404 @@
+{
+  "uid": "dynamo-orchestration",
+  "title": "Dynamo P/D — Overview",
+  "description": "The health page, and the one to show a customer. Four open rows: the targets (TTFT and TPOT, average and p95, success rate), throughput per worker, latency and the KV hop over time, and the two cards' compute and memory.\n\nEverything else is kept, in collapsed `Details` rows at the bottom: SLO dials and trends, queues and routing, each card in full, throttling, energy and the NIXL hop. They are one click away, and Grafana runs none of their queries until they are opened.\n\nEvery panel that shows a limit states the limit in its title. The limits are baked into scripts/gen-dynamo-dashboards.py — edit them there, not in the UI (provisioning reloads from JSON and discards UI edits).\n\nWhen something IS wrong, the three graph dashboards say why: pick them from the `Dynamo views` dropdown, which carries this time range and model filter across.",
+  "tags": [
+    "dynamo",
+    "inference",
+    "phase2",
+    "prefill-decode",
+    "overview"
+  ],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "id": null,
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "DS",
+        "label": "Metrics",
+        "type": "datasource",
+        "query": "prometheus",
+        "regex": "",
+        "options": [],
+        "refresh": 1,
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        }
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(dynamo_frontend_requests_total, model)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(dynamo_frontend_requests_total, model)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ],
+          "selected": true
+        }
+      },
+      {
+        "name": "slo_ttft_bucket",
+        "label": "TTFT SLO (s)",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(dynamo_frontend_time_to_first_token_seconds_bucket, le)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(dynamo_frontend_time_to_first_token_seconds_bucket, le)",
+        "includeAll": false,
+        "multi": false,
+        "refresh": 2,
+        "sort": 3,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "0.47",
+          "value": "0.47",
+          "selected": true
+        }
+      },
+      {
+        "name": "prefill_node",
+        "label": "Prefill node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(gpu:utilization, node)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(gpu:utilization, node)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        }
+      },
+      {
+        "name": "prefill_card",
+        "label": "Prefill card",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "query_result(gpu:utilization{node=~\"$prefill_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$prefill_node\"} unless on() vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}))",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "query_result(gpu:utilization{node=~\"$prefill_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$prefill_node\"} unless on() vllm:num_requests_running{dyn_role=\"prefill\", dyn_card!=\"\"}))",
+        "regex": "/hw_name=\"(?<text>[^\"]+)\".*?pci_bdf=\"(?<value>[^\"]+)\"/",
+        "includeAll": false,
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "options": [],
+        "current": {
+          "text": "gpu-0",
+          "value": "0000:18:00.0",
+          "selected": true
+        }
+      },
+      {
+        "name": "decode_node",
+        "label": "Decode node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(gpu:utilization, node)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(gpu:utilization, node)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        }
+      },
+      {
+        "name": "decode_card",
+        "label": "Decode card",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "query_result(gpu:utilization{node=~\"$decode_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$decode_node\"} unless on() vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}))",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "query_result(gpu:utilization{node=~\"$decode_node\"} and on(node, pci_bdf) label_replace(max by (node, dyn_card) (vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") or (gpu:utilization{node=~\"$decode_node\"} unless on() vllm:num_requests_running{dyn_role=\"decode\", dyn_card!=\"\"}))",
+        "regex": "/hw_name=\"(?<text>[^\"]+)\".*?pci_bdf=\"(?<value>[^\"]+)\"/",
+        "includeAll": false,
+        "multi": false,
+        "refresh": 2,
+        "sort": 1,
+        "options": [],
+        "current": {
+          "text": "gpu-1",
+          "value": "0000:54:00.0",
+          "selected": true
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Dynamo views",
+      "type": "dashboards",
+      "tags": [
+        "dynamo"
+      ],
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": true,
+      "tooltip": "Overview · Latency · Disaggregation · Internals"
+    },
+    {
+      "title": "Quickview",
+      "url": "/d/xpumd-quickview",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "GPU + vLLM + CPU on one screen"
+    },
+    {
+      "title": "GPU hardware",
+      "url": "/d/xpumd-single-node",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "All eight cards — utilisation, VRAM, power, frequency, temperature. Phase 1, unchanged"
+    },
+    {
+      "title": "Host CPU / RAM",
+      "url": "/d/system-resources",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "CPU cores, RAM, disk I/O, network — Phase 1, unchanged"
+    },
+    {
+      "title": "vLLM engine",
+      "url": "/d/vllm-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "Unsplit engine vllm:* metrics — Phase 1, unchanged"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "At a glance — is it meeting its targets?",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Serving mode",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(2 * (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"})) > bool 0) + (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"})) > bool 0))\nor (2 * (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"})) > bool 0))\nor (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"})) > bool 0)\nor (vector(0) unless on() (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"})) or count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"}))))",
+          "instant": true,
+          "legendFormat": "{{dynamo_namespace}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "no workers",
+                  "color": "text",
+                  "index": 0
+                },
+                "1": {
+                  "text": "AGGREGATED",
+                  "color": "blue",
+                  "index": 1
+                },
+                "2": {
+                  "text": "prefill only",
+                  "color": "orange",
+                  "index": 2
+                },
+                "3": {
+                  "text": "DISAGGREGATED",
+                  "color": "green",
+                  "index": 3
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "text": {
+          "valueSize": 16
+        }
+      },
+      "description": "Which serving mode each Dynamo deployment runs: AGGREGATED (one worker does prefill and decode) or DISAGGREGATED (separate prefill and decode workers).",
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=2&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "TTFT · target p95 ≤ 500 ms",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(increase(dynamo_frontend_time_to_first_token_seconds_sum{model=~\"$model\"}[$__range])) / (sum(increase(dynamo_frontend_time_to_first_token_seconds_count{model=~\"$model\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": "avg"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__range])))",
+          "instant": true,
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds",
+            "fixedColor": "text"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 400
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "text": {
+          "valueSize": 24
+        }
+      },
+      "description": "TTFT = time to first token; TPOT = time per output token. Over the dashboard's time range. `avg` is exact (sum ÷ count), so it matches the frontend log even for a single request. `p95` is the SLO number, the slowest 5%, estimated from histogram buckets: meaningful with many requests, a coarse estimate with a few. Colour follows the target.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 4,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=3&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "TPOT · target p95 ≤ 50 ms",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(increase(dynamo_frontend_inter_token_latency_seconds_sum{model=~\"$model\"}[$__range])) / (sum(increase(dynamo_frontend_inter_token_latency_seconds_count{model=~\"$model\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": "avg"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_inter_token_latency_seconds_bucket{model=~\"$model\"}[$__range])))",
+          "instant": true,
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds",
+            "fixedColor": "text"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 40
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "text": {
+          "valueSize": 24
+        }
+      },
+      "description": "TTFT = time to first token; TPOT = time per output token. Over the dashboard's time range. `avg` is exact (sum ÷ count), so it matches the frontend log even for a single request. `p95` is the SLO number, the slowest 5%, estimated from histogram buckets: meaningful with many requests, a coarse estimate with a few. Colour follows the target.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 9,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=4&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "gauge",
+      "title": "Success rate",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(increase(dynamo_frontend_requests_total{model=~\"$model\"}[$__range]))\n - (sum(increase(dynamo_frontend_requests_total{model=~\"$model\",status=\"error\"}[$__range])) or vector(0)))\n/ (sum(increase(dynamo_frontend_requests_total{model=~\"$model\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.95
+              },
+              {
+                "color": "green",
+                "value": 0.99
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Requests that completed without an error, end to end (prefill, KV transfer and decode), counted at the frontend over the time range. Target ≥ 99%.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 14,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=5&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Active requests",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(dynamo_frontend_active_requests{model=~\"$model\"})",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "text": {
+          "valueSize": 26
+        }
+      },
+      "description": "Requests in flight right now, at the frontend. Counts requests, not workers.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 19,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=6&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Dials — the same targets as meters",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "gauge",
+      "title": "TTFT avg · target ≤ 500 ms",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(increase(dynamo_frontend_time_to_first_token_seconds_sum{model=~\"$model\"}[$__range])) / (sum(increase(dynamo_frontend_time_to_first_token_seconds_count{model=~\"$model\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1000,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 400
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "The headline numbers as meters, over the dashboard's time range. TTFT, TPOT and the KV transfer are averages (exact, even for one request); the needle pins at the end of the dial when a value is past it, but the printed number is still exact. SLO attainment = share of requests with TTFT inside the target bucket. Prefix-cache hit rate = share of prompt tokens the prefill worker found already cached (0% with unique prompts).",
+      "gridPos": {
+        "h": 6,
+        "w": 5,
+        "x": 0,
+        "y": 7
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=8&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "gauge",
+      "title": "TPOT avg · target ≤ 50 ms",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(increase(dynamo_frontend_inter_token_latency_seconds_sum{model=~\"$model\"}[$__range])) / (sum(increase(dynamo_frontend_inter_token_latency_seconds_count{model=~\"$model\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 40
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "The headline numbers as meters, over the dashboard's time range. TTFT, TPOT and the KV transfer are averages (exact, even for one request); the needle pins at the end of the dial when a value is past it, but the printed number is still exact. SLO attainment = share of requests with TTFT inside the target bucket. Prefix-cache hit rate = share of prompt tokens the prefill worker found already cached (0% with unique prompts).",
+      "gridPos": {
+        "h": 6,
+        "w": 5,
+        "x": 5,
+        "y": 7
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=9&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "gauge",
+      "title": "SLO attainment · TTFT ≤ $slo_ttft_bucket s",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\",le=\"$slo_ttft_bucket\"}[$__range]))\n/ (sum(increase(dynamo_frontend_time_to_first_token_seconds_count{model=~\"$model\"}[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.95
+              },
+              {
+                "color": "green",
+                "value": 0.99
+              }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "The headline numbers as meters, over the dashboard's time range. TTFT, TPOT and the KV transfer are averages (exact, even for one request); the needle pins at the end of the dial when a value is past it, but the printed number is still exact. SLO attainment = share of requests with TTFT inside the target bucket. Prefix-cache hit rate = share of prompt tokens the prefill worker found already cached (0% with unique prompts).",
+      "gridPos": {
+        "h": 6,
+        "w": 5,
+        "x": 10,
+        "y": 7
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=10&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "gauge",
+      "title": "KV transfer avg",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(increase(vllm:nixl_xfer_time_seconds_sum[$__range])) / (sum(increase(vllm:nixl_xfer_time_seconds_count[$__range])) > 0)",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1000,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 400
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "The headline numbers as meters, over the dashboard's time range. TTFT, TPOT and the KV transfer are averages (exact, even for one request); the needle pins at the end of the dial when a value is past it, but the printed number is still exact. SLO attainment = share of requests with TTFT inside the target bucket. Prefix-cache hit rate = share of prompt tokens the prefill worker found already cached (0% with unique prompts).",
+      "gridPos": {
+        "h": 6,
+        "w": 5,
+        "x": 15,
+        "y": 7
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=11&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "gauge",
+      "title": "Prefix-cache hit rate",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(max by (worker_id) (increase(vllm:prefix_cache_hits_total{dynamo_component=\"prefill\"}[$__range]))) / (sum(max by (worker_id) (increase(vllm:prefix_cache_queries_total{dynamo_component=\"prefill\"}[$__range]))) > 0)) or (sum(max by (worker_id) (increase(vllm:prefix_cache_hits_total{dynamo_component=\"backend\"}[$__range]))) / (sum(max by (worker_id) (increase(vllm:prefix_cache_queries_total{dynamo_component=\"backend\"}[$__range]))) > 0))",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.3
+              },
+              {
+                "color": "green",
+                "value": 0.6
+              }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "The headline numbers as meters, over the dashboard's time range. TTFT, TPOT and the KV transfer are averages (exact, even for one request); the needle pins at the end of the dial when a value is past it, but the printed number is still exact. SLO attainment = share of requests with TTFT inside the target bucket. Prefix-cache hit rate = share of prompt tokens the prefill worker found already cached (0% with unique prompts).",
+      "gridPos": {
+        "h": 6,
+        "w": 4,
+        "x": 20,
+        "y": 7
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=12&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Throughput — one graph per worker",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "PREFILL worker · ${prefill_card:text} — prompt tokens/s and requests/s",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:prompt_tokens_total{dynamo_component=\"prefill\"}[$__rate_interval])))",
+          "legendFormat": "prompt tokens/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (worker_id) (rate(dynamo_component_requests_total{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval])))",
+          "legendFormat": "requests/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "requests/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "reqps"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "What the prefill worker processed. Prefill reads prompts: prompt tokens/s rises with long or unique prompts. Requests/s on the right axis.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=14&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "DECODE worker · ${decode_card:text} — output tokens/s and requests/s",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (rate(vllm:generation_tokens_total{dynamo_component=\"backend\"}[$__rate_interval])))",
+          "legendFormat": "output tokens/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (worker_id) (rate(dynamo_component_requests_total{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval])))",
+          "legendFormat": "requests/s"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "requests/s"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "reqps"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "What the decode worker processed. Decode writes answers: output tokens/s rises with long answers and with how many requests it runs at once. Requests/s on the right axis.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=15&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Latency and the KV hop",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "TTFT and TPOT — average over time",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(rate(dynamo_frontend_time_to_first_token_seconds_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_time_to_first_token_seconds_count{model=~\"$model\"}[$__rate_interval])) > 0)",
+          "legendFormat": "TTFT avg"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * sum(rate(dynamo_frontend_inter_token_latency_seconds_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_inter_token_latency_seconds_count{model=~\"$model\"}[$__rate_interval])) > 0)",
+          "legendFormat": "TPOT avg"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TPOT avg"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Average time to first token and time per output token, over time. TPOT on the right axis: it is ~100× smaller. p95 trends are in Details below.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=17&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "KV transfer — time and size per transfer",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum(rate(vllm:nixl_xfer_time_seconds_sum[$__rate_interval])) / (sum(rate(vllm:nixl_xfer_time_seconds_count[$__rate_interval])) > 0)",
+          "legendFormat": "time per transfer"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(vllm:nixl_bytes_transferred_sum[$__rate_interval])) / (sum(rate(vllm:nixl_bytes_transferred_count[$__rate_interval])) > 0) / 1e6",
+          "legendFormat": "MB per transfer"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "MB per transfer"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decmbytes"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Each request's KV cache moving from the prefill card to the decode card (NIXL). Size grows with the prompt; time grows with size. ~75 ms for a 1,000-token prompt; seconds means a slow path.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=18&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "The two cards — compute and memory",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "gauge",
+      "title": "PREFILL ${prefill_card:text} · compute",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "gpu:compute_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Compute = share of time the card's compute engines had work (busy time, not arithmetic saturation; decode reads ~100% under load because it is memory-bound). VRAM = memory in use. KV cache = how full decode's KV cache is; above ~90% requests queue. Copy engine, temperature and power are in Details.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 0,
+        "y": 30
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=20&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "gauge",
+      "title": "PREFILL ${prefill_card:text} · VRAM",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "gpu:memory_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Compute = share of time the card's compute engines had work (busy time, not arithmetic saturation; decode reads ~100% under load because it is memory-bound). VRAM = memory in use. KV cache = how full decode's KV cache is; above ~90% requests queue. Copy engine, temperature and power are in Details.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 5,
+        "y": 30
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=21&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "gauge",
+      "title": "DECODE ${decode_card:text} · compute",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "gpu:compute_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Compute = share of time the card's compute engines had work (busy time, not arithmetic saturation; decode reads ~100% under load because it is memory-bound). VRAM = memory in use. KV cache = how full decode's KV cache is; above ~90% requests queue. Copy engine, temperature and power are in Details.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 10,
+        "y": 30
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=22&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "gauge",
+      "title": "DECODE ${decode_card:text} · VRAM",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "gpu:memory_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Compute = share of time the card's compute engines had work (busy time, not arithmetic saturation; decode reads ~100% under load because it is memory-bound). VRAM = memory in use. KV cache = how full decode's KV cache is; above ~90% requests queue. Copy engine, temperature and power are in Details.",
+      "gridPos": {
+        "h": 5,
+        "w": 5,
+        "x": 15,
+        "y": 30
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=23&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "gauge",
+      "title": "Decode KV cache",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(dynamo_component_gpu_cache_usage_percent)",
+          "instant": true,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.85
+              },
+              {
+                "color": "red",
+                "value": 0.95
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "minVizWidth": 75,
+        "minVizHeight": 75,
+        "sizing": "auto",
+        "text": {
+          "valueSize": 22
+        }
+      },
+      "description": "Compute = share of time the card's compute engines had work (busy time, not arithmetic saturation; decode reads ~100% under load because it is memory-bound). VRAM = memory in use. KV cache = how full decode's KV cache is; above ~90% requests queue. Copy engine, temperature and power are in Details.",
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 30
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-orchestration?viewPanel=24&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "Details · SLO dials, attainment and trends (p95 over the time range)",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "panels": [
+        {
+          "id": 26,
+          "type": "gauge",
+          "title": "TTFT p95 — target ≤ 500 ms",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__range])))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1000,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 400
+                  },
+                  {
+                    "color": "red",
+                    "value": 500
+                  }
+                ]
+              },
+              "unit": "ms",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "dynamo_frontend_time_to_first_token_seconds over the dashboard time range — the client's own TTFT, routing and queueing included, which is why it is the SLO number rather than the engine's vllm:* TTFT.\n\nRecorded on STREAMING responses only.\n\nThe dial ends at 1 s so the 400/500 ms markers are readable; a worse TTFT pins the needle but the printed number is still exact.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 0,
+            "y": 36
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=26&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "type": "gauge",
+          "title": "TPOT p95 — target ≤ 50 ms",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_inter_token_latency_seconds_bucket{model=~\"$model\"}[$__range])))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 100,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 40
+                  },
+                  {
+                    "color": "red",
+                    "value": 50
+                  }
+                ]
+              },
+              "unit": "ms",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "Inter-token latency p95 from the frontend = time per output token, the decode-side SLO. Rises when the decode worker is bandwidth- or KV-capacity-bound; unaffected by prefill queueing.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 6,
+            "y": 36
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=27&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "type": "gauge",
+          "title": "SLO attainment — TTFT ≤ $slo_ttft_bucket s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(increase(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\",le=\"$slo_ttft_bucket\"}[$__range]))\n/ (sum(increase(dynamo_frontend_time_to_first_token_seconds_count{model=~\"$model\"}[$__range])) > 0)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.95
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.99
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 2
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "Fraction of requests in the window whose TTFT fell inside the SLO, read straight off the histogram bucket selected by the `slo_ttft_bucket` variable.\n\nThe variable is populated from the histogram's real `le` boundaries, so the number is EXACT rather than interpolated — but you can only pick a target that is an actual bucket edge, and Dynamo's edges are a 1-2.2-4.7 decade series: … 0.22, 0.47, 1, 2.2 … THERE IS NO 0.5.\n\nPICK THE LARGEST EDGE AT OR BELOW YOUR SLO — 0.47 for a 500 ms target, which is the default. That reading is conservative: it counts only requests comfortably inside the target. Choosing the edge ABOVE your SLO instead (1 s for a 500 ms target) counts requests that missed it, and flatters the number.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 12,
+            "y": 36
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=28&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "type": "stat",
+          "title": "E2E p95 — no fixed target",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_request_duration_seconds_bucket{model=~\"$model\"}[$__range])))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "ms",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "End-to-end request duration p95. Deliberately NOT a gauge: it scales with output length, so there is no limit to draw a needle against. Judge it against OSL on the Latency dashboard, not a constant.",
+          "gridPos": {
+            "h": 7,
+            "w": 6,
+            "x": 18,
+            "y": 36
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=29&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 30,
+          "type": "timeseries",
+          "title": "Throughput — requests/s and output tokens/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_frontend_requests_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "requests/s"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(rate(dynamo_frontend_output_tokens_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "output tokens/s"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Is load arriving, and is the deployment keeping up? The gauges above are all point-in-time, so this is the panel that tells you whether a green dial means healthy or means idle.\n\nBoth series share one axis; requests/s is normally orders of magnitude smaller than tokens/s, so read the legend values rather than the shape of the lower line.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 43
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=30&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "type": "timeseries",
+          "title": "Client latency p95 — TTFT and TPOT over time",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "TTFT p95"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_inter_token_latency_seconds_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "TPOT p95"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The same two numbers as the SLO dials at the top, as a trend — because a dial cannot tell you whether 480 ms is a plateau or the middle of a climb. Both are milliseconds, so they share one axis honestly.\n\nThe full decomposition — which stage the milliseconds went to — is the Latency dashboard.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 43
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=31&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 32,
+          "type": "timeseries",
+          "title": "Queue depth over time — the funnel, moving",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(dynamo_frontend_stage_requests{stage=\"route\"})",
+              "legendFormat": "route"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(dynamo_frontend_stage_requests{stage=\"dispatch\"})",
+              "legendFormat": "dispatch"
+            },
+            {
+              "refId": "C",
+              "expr": "sum(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_queue_depth, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "worker admission"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The bar gauge above says which queue is deepest now; this says whether it is draining or filling. Stacked, so the total is fleet-wide backlog.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 43
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=32&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 33,
+      "type": "row",
+      "title": "Details · deployment, queues and routing",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 50
+      },
+      "panels": [
+        {
+          "id": 34,
+          "type": "stat",
+          "title": "Serving mode",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(2 * (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"})) > bool 0) + (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"})) > bool 0))\nor (2 * (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"})) > bool 0))\nor (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"})) > bool 0)\nor (vector(0) unless on() (count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"})) or count by (dynamo_namespace) (count by (dynamo_namespace, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"}))))",
+              "instant": true,
+              "legendFormat": "{{dynamo_namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "no workers",
+                      "color": "text",
+                      "index": 0
+                    },
+                    "1": {
+                      "text": "AGGREGATED",
+                      "color": "blue",
+                      "index": 1
+                    },
+                    "2": {
+                      "text": "prefill only",
+                      "color": "orange",
+                      "index": 2
+                    },
+                    "3": {
+                      "text": "DISAGGREGATED",
+                      "color": "green",
+                      "index": 3
+                    }
+                  }
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 16
+            }
+          },
+          "description": "One tile per Dynamo deployment (dynamo_namespace), so an aggregated and a disaggregated stack on the same Prometheus each read correctly. A plain `vllm serve` is neither — it is `standalone`, and shows on the vLLM Inference dashboard and Quickview, which tag every engine with its mode (prometheus/serving_mode.yml).\n\nDerived from which components registered, not from a flag. 0 = no workers scraped, 1 = aggregated (a single `backend` worker does prefill+decode), 2 = prefill workers only, 3 = disaggregated (`prefill` + `backend` both present).",
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 0,
+            "y": 51
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=34&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 35,
+          "type": "stat",
+          "title": "Prefill workers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(count by (worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"prefill\"}))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "Workers with dynamo_component=\"prefill\". Zero in aggregated mode — expected, not a fault.\n\nCounted by worker_id off dynamo_component_inflight_requests, NOT off dynamo_component_uptime_seconds: on the B70 host that metric carries no dynamo_component label, so the obvious query matches nothing and this tile reads empty while two workers are running.",
+          "gridPos": {
+            "h": 5,
+            "w": 3,
+            "x": 5,
+            "y": 51
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=35&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 36,
+          "type": "stat",
+          "title": "Decode / agg workers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(count by (worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\",dynamo_component=\"backend\"}))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "Workers with dynamo_component=\"backend\". In aggregated mode this is the combined prefill+decode worker.\n\nCounted by worker_id, so a worker scraped by two Prometheus jobs — which is the case on the B70 host — still counts once.",
+          "gridPos": {
+            "h": 5,
+            "w": 3,
+            "x": 8,
+            "y": 51
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=36&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 37,
+          "type": "stat",
+          "title": "Active requests",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(dynamo_frontend_active_requests{model=~\"$model\"})",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "dynamo_frontend_active_requests — in-flight at the frontend, from HTTP handler entry until the response stream completes.",
+          "gridPos": {
+            "h": 5,
+            "w": 3,
+            "x": 11,
+            "y": 51
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=37&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 38,
+          "type": "gauge",
+          "title": "Success rate — target ≥ 99%",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(sum(increase(dynamo_frontend_requests_total{model=~\"$model\"}[$__range]))\n - (sum(increase(dynamo_frontend_requests_total{model=~\"$model\",status=\"error\"}[$__range])) or vector(0)))\n/ (sum(increase(dynamo_frontend_requests_total{model=~\"$model\"}[$__range])) > 0)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.95
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.99
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 2
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "Requests in the window that did not end with status=\"error\". A ratio against a real limit, so it gets a dial.\n\nGUARDED AGAINST AN IDLE STACK: dividing by `(requests > 0)` makes this panel read \"No data\" when no request arrived in the window. Without it the ratio is 0/1 = 0, and the dial would sit at red 0% over a perfectly healthy idle deployment — a red light nobody can act on.",
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 14,
+            "y": 51
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=38&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 39,
+          "type": "stat",
+          "title": "Rejected 529 — must be 0",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(increase(dynamo_frontend_model_rejection_total{model=~\"$model\"}[$__range])) or vector(0)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "The frontend shedding load (HTTP 529) because every worker was busy — the clearest saturation signal there is. Counted over the window, not as a rate: one rejection in half an hour is a rate that rounds to a reassuring zero.\n\nNon-zero here and non-zero worker enqueue rejections (Internals) are the same event seen from both ends.",
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 19,
+            "y": 51
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=39&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 40,
+          "type": "bargauge",
+          "title": "Where work is waiting right now — the queueing funnel, in order",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(dynamo_frontend_stage_requests{stage=\"route\"})",
+              "instant": true,
+              "legendFormat": "route · no worker free yet"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(dynamo_frontend_stage_requests{stage=\"dispatch\"})",
+              "instant": true,
+              "legendFormat": "dispatch · assigned, awaiting backend"
+            },
+            {
+              "refId": "C",
+              "expr": "sum(dynamo_frontend_router_queue_pending_requests)",
+              "instant": true,
+              "legendFormat": "router queue · pending"
+            },
+            {
+              "refId": "D",
+              "expr": "sum(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_queue_depth, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "instant": true,
+              "legendFormat": "worker admission queue"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 5
+                  },
+                  {
+                    "color": "red",
+                    "value": 20
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "displayMode": "gradient",
+            "orientation": "horizontal",
+            "showUnfilled": true,
+            "valueMode": "color",
+            "namePlacement": "left",
+            "sizing": "auto",
+            "text": {
+              "valueSize": 14,
+              "titleSize": 14
+            }
+          },
+          "description": "Four different queues, in the order a request meets them. Which bar is tallest is the whole diagnosis:\n\n`route` — the frontend has accepted the request but no worker is free. Add workers.\n`dispatch` — already assigned, waiting on the backend. This CONTAINS backend prefill time, so it is not pure queue delay; the workers you have are slow, not oversubscribed.\n`router queue` — the KV router is still choosing.\n`worker admission` — inside the worker, waiting on its own concurrency limit. Approaching capacity is what produces 529s.\n\nThe 5 / 20 thresholds are a starting point for this host, not a universal truth — depth is only meaningful against your worker count.",
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 0,
+            "y": 56
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=40&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 41,
+          "type": "bargauge",
+          "title": "In-flight per worker — is the router balancing?",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (dynamo_component, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"})\n  * on(worker_id) group_left(hw_name, dyn_role, node) (max by (worker_id, hw_name, dyn_role, node) (label_replace(max by (worker_id, dyn_card, dyn_role, node) (dynamo_component_uptime_seconds{dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") * on(node, pci_bdf) group_left(hw_name) (max by (node, pci_bdf, hw_name) (gpu:utilization) * 0 + 1)) * 0 + 1)",
+              "instant": true,
+              "legendFormat": "{{dyn_role}} · {{hw_name}} {{node}}"
+            },
+            {
+              "refId": "B",
+              "expr": "max by (dynamo_component, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"})\n  unless on(worker_id) (max by (worker_id) (dynamo_component_uptime_seconds{dyn_card!=\"\"}))",
+              "instant": true,
+              "legendFormat": "{{dynamo_component}} · {{worker_id}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "displayMode": "gradient",
+            "orientation": "horizontal",
+            "showUnfilled": true,
+            "valueMode": "color",
+            "namePlacement": "left",
+            "sizing": "auto",
+            "text": {
+              "valueSize": 14,
+              "titleSize": 14
+            }
+          },
+          "description": "Counted at each worker rather than at the router, so this is what actually landed. Uneven bars across workers of the same role = the routing policy is not balancing. Perfectly even = round-robin.\n\nLABELLED BY CARD, not by worker id. Dynamo identifies a worker with a 16-char hex id, which is the right thing to aggregate on and unreadable on a chart, so each worker is named by the GPU it runs on — resolved through the dyn_card label to the same gpu-N the card dropdowns use. A deployment that does not label its worker targets with a card falls back to the hex id; either way each worker draws exactly one bar.\n\nNo thresholds: the healthy value depends entirely on max_num_seqs. Compare the bars to each other, not to a colour.",
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 12,
+            "y": 56
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=41&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "row",
+      "title": "Details · PREFILL card · ${prefill_card:text} — compute-bound: compute, copy, VRAM, temperature, power",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 63
+      },
+      "panels": [
+        {
+          "id": 43,
+          "type": "gauge",
+          "title": "Compute engine · ${prefill_card:text}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:compute_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.85
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The prefill card — ${prefill_card:text}, whichever card the `prefill_card` dropdown points at.\n\nExpect compute to spike on every request, and VRAM to sawtooth — climbing as KV is written, released once NIXL hands the blocks over. VRAM pinned high instead means transfers are not draining.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nShare of time this card's COMPUTE engines had work (gpu:compute_utilization, xpumd's compute-all engine group). It is busy time, not arithmetic throughput: a memory-bound decode keeps it near 100% while the arithmetic units mostly wait on memory, so a red decode card means no headroom left, not a fault. Not gpu:utilization: that is xpumd's all-engines counter, which reads far lower on B70.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 0,
+            "y": 64
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=43&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 44,
+          "type": "gauge",
+          "title": "Copy engine",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:copy_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.85
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The prefill card — ${prefill_card:text}, whichever card the `prefill_card` dropdown points at.\n\nExpect compute to spike on every request, and VRAM to sawtooth — climbing as KV is written, released once NIXL hands the blocks over. VRAM pinned high instead means transfers are not draining.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nShare of time this card's COPY (DMA) engines had work (gpu:copy_utilization). Measured on B70, it rises with decode token generation, not with the KV transfer volume, so it is NOT a KV-transfer meter: read KV transfer time and bytes on the Disaggregation dashboard. Memory and PCIe bandwidth are not available: the B70 driver reports neither.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 5,
+            "y": 64
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=44&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 45,
+          "type": "gauge",
+          "title": "VRAM used",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:memory_utilization{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.85
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The prefill card — ${prefill_card:text}, whichever card the `prefill_card` dropdown points at.\n\nExpect compute to spike on every request, and VRAM to sawtooth — climbing as KV is written, released once NIXL hands the blocks over. VRAM pinned high instead means transfers are not draining.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nAbove ~90% requests start queueing on KV capacity, and preemptions follow.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 10,
+            "y": 64
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=45&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 46,
+          "type": "gauge",
+          "title": "GPU temperature",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:temperature_gpu{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 110,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              },
+              "unit": "celsius",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The prefill card — ${prefill_card:text}, whichever card the `prefill_card` dropdown points at.\n\nExpect compute to spike on every request, and VRAM to sawtooth — climbing as KV is written, released once NIXL hands the blocks over. VRAM pinned high instead means transfers are not draining.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\n80 / 90 °C are conservative Arc thresholds. The authoritative signal that heat is costing throughput is the throttle flag in the next row, not this number.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 15,
+            "y": 64
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=46&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 47,
+          "type": "stat",
+          "title": "Power draw",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:power_watts{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "watt",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The prefill card — ${prefill_card:text}, whichever card the `prefill_card` dropdown points at.\n\nExpect compute to spike on every request, and VRAM to sawtooth — climbing as KV is written, released once NIXL hands the blocks over. VRAM pinned high instead means transfers are not draining.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nA tile rather than a dial on purpose: xpumd v2.0.1 exports no per-card power limit, so there is no real maximum to meter against.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 20,
+            "y": 64
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=47&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "type": "row",
+      "title": "Details · DECODE card · ${decode_card:text} — bandwidth-bound: compute, copy, VRAM, temperature, power",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "panels": [
+        {
+          "id": 49,
+          "type": "gauge",
+          "title": "Compute engine · ${decode_card:text}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:compute_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.85
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The decode card — ${decode_card:text}, whichever card the `decode_card` dropdown points at.\n\nExpect VRAM held high and steady for the whole generation, with compute comparatively idle. That is the mirror image of the prefill card, and the asymmetry between the two rows is the visual proof that disaggregation is real.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nShare of time this card's COMPUTE engines had work (gpu:compute_utilization, xpumd's compute-all engine group). It is busy time, not arithmetic throughput: a memory-bound decode keeps it near 100% while the arithmetic units mostly wait on memory, so a red decode card means no headroom left, not a fault. Not gpu:utilization: that is xpumd's all-engines counter, which reads far lower on B70.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 0,
+            "y": 71
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=49&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 50,
+          "type": "gauge",
+          "title": "Copy engine",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:copy_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.85
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The decode card — ${decode_card:text}, whichever card the `decode_card` dropdown points at.\n\nExpect VRAM held high and steady for the whole generation, with compute comparatively idle. That is the mirror image of the prefill card, and the asymmetry between the two rows is the visual proof that disaggregation is real.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nShare of time this card's COPY (DMA) engines had work (gpu:copy_utilization). Measured on B70, it rises with decode token generation, not with the KV transfer volume, so it is NOT a KV-transfer meter: read KV transfer time and bytes on the Disaggregation dashboard. Memory and PCIe bandwidth are not available: the B70 driver reports neither.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 5,
+            "y": 71
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=50&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 51,
+          "type": "gauge",
+          "title": "VRAM used",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:memory_utilization{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.85
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The decode card — ${decode_card:text}, whichever card the `decode_card` dropdown points at.\n\nExpect VRAM held high and steady for the whole generation, with compute comparatively idle. That is the mirror image of the prefill card, and the asymmetry between the two rows is the visual proof that disaggregation is real.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nAbove ~90% requests start queueing on KV capacity, and preemptions follow.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 10,
+            "y": 71
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=51&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 52,
+          "type": "gauge",
+          "title": "GPU temperature",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:temperature_gpu{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 110,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              },
+              "unit": "celsius",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The decode card — ${decode_card:text}, whichever card the `decode_card` dropdown points at.\n\nExpect VRAM held high and steady for the whole generation, with compute comparatively idle. That is the mirror image of the prefill card, and the asymmetry between the two rows is the visual proof that disaggregation is real.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\n80 / 90 °C are conservative Arc thresholds. The authoritative signal that heat is costing throughput is the throttle flag in the next row, not this number.",
+          "gridPos": {
+            "h": 6,
+            "w": 5,
+            "x": 15,
+            "y": 71
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=52&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 53,
+          "type": "stat",
+          "title": "Power draw",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "gpu:power_watts{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "watt",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 28
+            }
+          },
+          "description": "The decode card — ${decode_card:text}, whichever card the `decode_card` dropdown points at.\n\nExpect VRAM held high and steady for the whole generation, with compute comparatively idle. That is the mirror image of the prefill card, and the asymmetry between the two rows is the visual proof that disaggregation is real.\n\nSHOWN by name, SELECTED by PCI address, because those cannot be the same label: xpumd calls this same card gpu-0 on the gpu:* rules, gpu-1 on hw_gpu_info, mem-1 on the memory ratio, freq-1/freq-2 on the clocks and engine-2-compute-all on the engine counters. gpu-N is the Phase 1 rules' 0-based number, which is also the ZE_AFFINITY_MASK index you pass a worker.\n\nTrends for both cards on shared axes are on the Disaggregation dashboard.\n\nA tile rather than a dial on purpose: xpumd v2.0.1 exports no per-card power limit, so there is no real maximum to meter against.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 20,
+            "y": 71
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=53&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "type": "row",
+      "title": "Details · both cards and the KV hop: throttling, VRAM held, energy, NIXL",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 77
+      },
+      "panels": [
+        {
+          "id": 55,
+          "type": "stat",
+          "title": "Throttled cards — must be 0",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(max by (node, pci_bdf) (hw_frequency_throttle_status{hw_frequency_domain=\"gpu\",node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"} or hw_frequency_throttle_status{hw_frequency_domain=\"gpu\",node=~\"$decode_node\",pci_bdf=\"$decode_card\"})) or vector(0)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "hw_frequency_throttle_status IS exported by xpumd v2.0.1 — verified live on the B70 host 2026-09-03, reading 0 on both cards. Earlier notes said it was removed in v2.0.0; that is wrong for this exporter, so the flag is read directly instead of inferred.\n\n`gpu` frequency domain only — xpumd also reports media and memory domains, which would otherwise triple the count.\n\nThis matters for P/D specifically: the two cards run different duty cycles, so one can throttle while the other idles — and a throttled prefill card looks exactly like an undersized one everywhere else.",
+          "gridPos": {
+            "h": 4,
+            "w": 8,
+            "x": 0,
+            "y": 78
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=55&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 56,
+          "type": "stat",
+          "title": "VRAM held — both cards",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum((gpu:memory_used_bytes{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"} or gpu:memory_used_bytes{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "bytes"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "Absolute bytes, next to the percentage dials above — this is the one to quote when sizing, since 96% of a B70 and 96% of a B50 are different numbers. Most of the growth is KV.",
+          "gridPos": {
+            "h": 4,
+            "w": 8,
+            "x": 8,
+            "y": 78
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=56&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 57,
+          "type": "stat",
+          "title": "Energy per output token",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(max by (node, pci_bdf) (rate(hw_energy_joules_total{node=~\"$prefill_node\",pci_bdf=\"$prefill_card\"}[$__rate_interval]) or rate(hw_energy_joules_total{node=~\"$decode_node\",pci_bdf=\"$decode_card\"}[$__rate_interval])))\n/ (sum(rate(dynamo_frontend_output_tokens_total{model=~\"$model\"}[$__rate_interval])) > 0)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "joule",
+              "decimals": 2
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 22
+            }
+          },
+          "description": "Cumulative card energy per token actually delivered to a client — the efficiency number a P/D deployment has to justify itself on, since disaggregation spends a second card and a PCIe hop to hit the same SLO.\n\n`max by (node, pci_bdf)` picks the card-level energy counter without depending on xpumd's sensor-location label, so it does not silently double-count package and card sensors.\n\nNO DATA WHILE IDLE: with no tokens there is nothing to divide by, and standing power per zero tokens is not a number.",
+          "gridPos": {
+            "h": 4,
+            "w": 8,
+            "x": 16,
+            "y": 78
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=57&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 58,
+          "type": "gauge",
+          "title": "KV transfer p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:nixl_xfer_time_seconds_bucket[$__rate_interval])))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 500,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 200
+                  },
+                  {
+                    "color": "red",
+                    "value": 400
+                  }
+                ]
+              },
+              "unit": "ms",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 20
+            }
+          },
+          "description": "How long the KV cache took to move from the prefill card to the decode card. The path is whatever UCX picks on this host (UCX_TLS on the workers): a GPU copy over PCIe, or TCP through the host. The panel measures the result, not the path. The 200 ms amber marker comes from a reference run on this hardware (~176 ms per transfer, 571 transfers, zero failures); a transfer's size grows with the prompt, so long prompts take longer on any path.\n\nThe vllm:nixl_* series register ONLY when a KV connector is configured (--kv-transfer-config NixlConnector). EMPTY MEANS AGGREGATED SERVING, not a broken panel.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 0,
+            "y": 82
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=58&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 59,
+          "type": "gauge",
+          "title": "Prefix-cache hit rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(sum(max by (worker_id) (rate(vllm:prefix_cache_hits_total{dynamo_component=\"prefill\"}[$__rate_interval]))) / (sum(max by (worker_id) (rate(vllm:prefix_cache_queries_total{dynamo_component=\"prefill\"}[$__rate_interval]))) > 0)) or (sum(max by (worker_id) (rate(vllm:prefix_cache_hits_total{dynamo_component=\"backend\"}[$__rate_interval]))) / (sum(max by (worker_id) (rate(vllm:prefix_cache_queries_total{dynamo_component=\"backend\"}[$__rate_interval]))) > 0))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.3
+                  },
+                  {
+                    "color": "green",
+                    "value": 0.6
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 2
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 20
+            }
+          },
+          "description": "Share of prompt tokens the worker that READS THE PROMPT found already in its prefix cache, so it did not compute them again: the prefill worker in disaggregated serving, the single worker when aggregated.\n\nHigh when prompts share a beginning (a system prompt, a repeated document); near 0% with unique prompts. The frontend log shows the same thing per request as effective_cached_blocks.\n\nNot the external (NIXL) hit rate: decode reports 100% there by design, because all its KV comes from prefill — that is on the Disaggregation dashboard.\n\nGUARDED AGAINST AN IDLE STACK: absent rather than 0% when no query was made, so an idle deployment does not show a red 0% hit rate.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 4,
+            "y": 82
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=59&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 60,
+          "type": "gauge",
+          "title": "Decode KV cache (max)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(dynamo_component_gpu_cache_usage_percent)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "max": 1,
+              "mappings": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 0.8
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.9
+                  }
+                ]
+              },
+              "unit": "percentunit",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showThresholdLabels": false,
+            "showThresholdMarkers": true,
+            "minVizWidth": 75,
+            "minVizHeight": 75,
+            "sizing": "auto",
+            "text": {
+              "valueSize": 20
+            }
+          },
+          "description": "NAMING TRAP: despite the `_percent` suffix this gauge is 0.0-1.0, not 0-100 — confirmed in lib/backend-common/src/metrics.rs, which sets it straight from the engine snapshot with no scaling. NVIDIA's own disagg dashboard renders it as 0-100 and is wrong.\n\n`max` across workers on purpose: the fleet average hides the one worker that is about to start preempting.\n\nOnly decode / aggregated workers export it — prefill workers in disaggregated mode hand their KV straight over NIXL and keep no long-term cache. Above ~90% requests queue on KV capacity.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 8,
+            "y": 82
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=60&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 61,
+          "type": "stat",
+          "title": "KV bytes / s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(max by (worker_id) (rate(vllm:nixl_bytes_transferred_total[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_bytes_transferred[$__rate_interval]))) or sum(max by (worker_id) (rate(vllm:nixl_bytes_transferred_sum[$__rate_interval])))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "Bps"
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 20
+            }
+          },
+          "description": "KV volume on the wire. A tile, not a dial: xpumd exports no PCIe counter for this host (hw_gpu_io_rate_bytes_per_second is absent), so there is no measured link capacity to meter against.\n\nBandwidth, not correctness, is the open item on this link.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 12,
+            "y": 82
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=61&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 62,
+          "type": "stat",
+          "title": "Transfers / s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(max by (worker_id) (rate(vllm:nixl_xfer_time_seconds_count[$__rate_interval])))",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "text",
+                    "value": null
+                  }
+                ]
+              },
+              "decimals": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 20
+            }
+          },
+          "description": "Completion rate. Prometheus carries no in-flight-transfer gauge, so this is the closest thing to an 'in-flight transfers' panel. Divide the bytes/s tile by this for bytes per transfer.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 16,
+            "y": 82
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=62&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 63,
+          "type": "stat",
+          "title": "Xfer failures — must be 0",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(sum(max by (worker_id) (increase(vllm:nixl_num_failed_transfers_total[$__range]))) or sum(max by (worker_id) (increase(vllm:nixl_num_failed_transfers[$__range]))) or sum(max by (worker_id) (increase(vllm:nixl_num_failed_transfers_sum[$__range])))) or vector(0)",
+              "instant": true,
+              "legendFormat": ""
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds",
+                "fixedColor": "text"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "auto",
+            "justifyMode": "auto",
+            "text": {
+              "valueSize": 20
+            }
+          },
+          "description": "Failed KV transfers over the window. The fault-injection tile from the test plan: kill the decoder mid-run and this must move within one 5 s scrape.\n\nCounted over the window rather than as a rate so a single failure cannot round to zero. Failed notifications and KV-expired-before-collection are broken out on the Disaggregation dashboard.",
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 20,
+            "y": 82
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-orchestration?viewPanel=63&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
