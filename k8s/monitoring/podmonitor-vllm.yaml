@@ -1,0 +1,43 @@
+# The vllm-k8s scrape job from prometheus/prometheus.yml, for a Prometheus that runs INSIDE the
+# cluster under the Prometheus Operator (kube-prometheus-stack). Same targets, same labels, so the
+# same dashboards work against either Prometheus.
+#
+#   kubectl apply -f k8s/monitoring/podmonitor-vllm.yaml
+#
+# Selects plain vLLM pods that opt in with monitoring.intel.com/scrape: vllm (k8s/vllm/standalone.yaml
+# does), and never a Dynamo pod: podmonitor-dynamo.yaml scrapes those, and scraping one twice doubles
+# every sum(). As there, set `release` to your kube-prometheus-stack release.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: vllm
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      monitoring.intel.com/scrape: vllm
+    matchExpressions:
+    - key: nvidia.com/dynamo-component-type
+      operator: DoesNotExist
+  podMetricsEndpoints:
+  - port: http
+    interval: 5s
+    scrapeTimeout: 4s
+    relabelings:
+    - sourceLabels: [__meta_kubernetes_pod_name]
+      targetLabel: pod
+    - sourceLabels: [__meta_kubernetes_namespace]
+      targetLabel: namespace
+    - sourceLabels: [__meta_kubernetes_pod_node_name]
+      targetLabel: node
+    - sourceLabels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_role]
+      regex: (.+)
+      targetLabel: dyn_role
+    - sourceLabels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_card]
+      regex: '([0-9a-f]{4})-([0-9a-f]{2})-([0-9a-f]{2})\.([0-9a-f])'
+      replacement: '$1:$2:$3.$4'
+      targetLabel: dyn_card

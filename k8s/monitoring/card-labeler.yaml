@@ -1,0 +1,270 @@
+# Card labeler: tells monitoring which GPU each pod was given, so no manifest has to pin or name a card.
+#
+#   kubectl apply -f k8s/monitoring/card-labeler.yaml
+#   kubectl -n monitoring logs deploy/card-labeler
+#
+# Every 10 s it reads the DRA allocation of every running pod's ResourceClaims, looks the allocated
+# device up in its node's ResourceSlice (attribute pciAddress), and sets the pod label
+#   monitoring.intel.com/dyn-card: 0000-18-00.0        (a label value cannot hold ":")
+# The dynamo-k8s and vllm-k8s jobs turn it into dyn_card = 0000:18:00.0, which joins xpumd's pci_bdf:
+# a worker is drawn on its own card, and the Prefill / Decode card dropdowns default to the cards the
+# workers actually hold.
+#
+# - Pods with one GPU only. A pod with several (tensor parallel) has no single card to name; left as is.
+# - Admin-access claims (xpumd's, which see every card) say nothing about a workload: skipped.
+# - It only ever writes that one label, and only when it differs.
+#
+# Least privilege, because patching pods is powerful (a pod's image can be changed in place):
+# - Pods and claims only in the namespaces it is told about (NAMESPACES below), and only where that
+#   namespace grants it: each workload manifest (k8s/dynamo/disagg.yaml, k8s/vllm/standalone.yaml)
+#   carries a RoleBinding to the card-labeler ClusterRole. A namespace without one is skipped.
+# - Cluster-wide it can only list ResourceSlices, to map a device to its PCI address.
+# - An admission policy lets this identity change the dyn-card label and nothing else: any change to
+#   a pod's spec, another label or an annotation is refused, even if its token leaks.
+# - The image is pinned by digest.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  # Every file in this directory declares the namespace the same way: kubectl apply would otherwise
+  # drop the label xpumd.yaml's adminAccess claim needs. See xpumd.yaml.
+  labels:
+    resource.kubernetes.io/admin-access: "true"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: card-labeler
+  namespace: monitoring
+---
+# Cluster-wide: list ResourceSlices (cluster-scoped), nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: card-labeler-slices
+rules:
+- apiGroups: ["resource.k8s.io"]
+  resources: ["resourceslices"]
+  verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: card-labeler-slices
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: card-labeler-slices
+subjects:
+- kind: ServiceAccount
+  name: card-labeler
+  namespace: monitoring
+---
+# Per namespace: what a workload namespace grants through its own RoleBinding to this ClusterRole.
+# Bound by a RoleBinding, a ClusterRole applies to that one namespace only. There is no
+# ClusterRoleBinding for it on purpose.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: card-labeler
+rules:
+- apiGroups: ["resource.k8s.io"]
+  resources: ["resourceclaims"]
+  verbs: ["list"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["list", "patch"]
+---
+# The labeler may change one label on a pod and nothing else. RBAC cannot say that (patch is patch),
+# so admission does: an UPDATE from this service account that touches the spec, any other label or
+# an annotation is denied.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: card-labeler-only-dyn-card
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["pods"]
+  matchConditions:
+  - name: from-card-labeler
+    expression: request.userInfo.username == "system:serviceaccount:monitoring:card-labeler"
+  validations:
+  - expression: object.spec == oldObject.spec
+    message: card-labeler may not change a pod's spec
+  - expression: >-
+      !has(object.metadata.labels) || object.metadata.labels.all(k, k == "monitoring.intel.com/dyn-card" ||
+      (has(oldObject.metadata.labels) && k in oldObject.metadata.labels && oldObject.metadata.labels[k] == object.metadata.labels[k]))
+    message: card-labeler may add or change only the monitoring.intel.com/dyn-card label
+  - expression: >-
+      !has(oldObject.metadata.labels) || oldObject.metadata.labels.all(k, k == "monitoring.intel.com/dyn-card" ||
+      (has(object.metadata.labels) && k in object.metadata.labels))
+    message: card-labeler may not remove labels
+  - expression: >-
+      has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+      (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations)
+    message: card-labeler may not change annotations
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: card-labeler-only-dyn-card
+spec:
+  policyName: card-labeler-only-dyn-card
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: card-labeler
+  namespace: monitoring
+data:
+  card_labeler.py: |
+    """Label each GPU pod with the PCI address of the card DRA gave it. Stdlib only."""
+    import json, os, ssl, sys, time, urllib.error, urllib.parse, urllib.request
+
+    API = "https://kubernetes.default.svc"
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    DRIVER = os.environ.get("GPU_DRIVER", "gpu.intel.com")
+    LABEL = "monitoring.intel.com/dyn-card"
+    INTERVAL = float(os.environ.get("INTERVAL", "10"))
+    # Only these namespaces, and only those that grant it a RoleBinding (403 otherwise: skipped).
+    NAMESPACES = [n for n in os.environ.get("NAMESPACES", "dynamo,vllm").split(",") if n]
+    CTX = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+
+
+    def seg(name):
+        """One URL path segment: names come from the API, but never let one add path segments."""
+        return urllib.parse.quote(str(name), safe="")
+
+
+    def call(method, path, body=None, ctype="application/json"):
+        token = open(f"{SA}/token").read().strip()      # re-read: projected tokens rotate
+        req = urllib.request.Request(API + path, method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": ctype,
+                                              "Accept": "application/json"})
+        # API is a fixed https:// URL verified against the cluster CA; no file:// or caller-chosen scheme.
+        with urllib.request.urlopen(req, context=CTX, timeout=20) as r:  # nosec B310
+            return json.load(r)
+
+
+    def pci_of_device():
+        """(pool, device) -> PCI address, from every node's ResourceSlices."""
+        out = {}
+        for s in call("GET", "/apis/resource.k8s.io/v1/resourceslices")["items"]:
+            spec = s["spec"]
+            if spec.get("driver") != DRIVER:
+                continue
+            for d in spec.get("devices", []):
+                a = d.get("attributes", {})
+                pci = (a.get("pciAddress") or a.get("resource.kubernetes.io/pciBusID") or {}).get("string")
+                if pci:
+                    out[(spec["pool"]["name"], d["name"])] = pci
+        return out
+
+
+    def devices_of_claim(ns):
+        """claim -> [(pool, device)] it was allocated in namespace ns, leaving out admin-access results."""
+        out = {}
+        for c in call("GET", f"/apis/resource.k8s.io/v1/namespaces/{seg(ns)}/resourceclaims")["items"]:
+            alloc = ((c.get("status") or {}).get("allocation") or {}).get("devices") or {}
+            out[c["metadata"]["name"]] = [
+                (r["pool"], r["device"]) for r in alloc.get("results", [])
+                if r.get("driver") == DRIVER and not r.get("adminAccess")]
+        return out
+
+
+    SKIPPED = set()                 # namespaces last seen without access: log the change, not every cycle
+
+
+    def cycle():
+        pci = pci_of_device()
+        for ns in NAMESPACES:
+            try:
+                label_namespace(ns, pci)
+            except urllib.error.HTTPError as e:
+                if e.code not in (403, 404):
+                    raise
+                if ns not in SKIPPED:
+                    SKIPPED.add(ns)
+                    print(f"{ns}: skipped (HTTP {e.code}: no RoleBinding to card-labeler there, or no such namespace)",
+                          file=sys.stderr, flush=True)
+                continue
+            if ns in SKIPPED:
+                SKIPPED.discard(ns)
+                print(f"{ns}: labelling", flush=True)
+
+
+    def label_namespace(ns, pci):
+        claims = devices_of_claim(ns)
+        for p in call("GET", f"/api/v1/namespaces/{seg(ns)}/pods?fieldSelector=status.phase%3DRunning")["items"]:
+            meta = p["metadata"]
+            names = {rc["resourceClaimName"] for rc in p["spec"].get("resourceClaims") or [] if rc.get("resourceClaimName")}
+            names |= {st["resourceClaimName"] for st in (p.get("status") or {}).get("resourceClaimStatuses") or []
+                      if st.get("resourceClaimName")}       # claims made from a template
+            cards = sorted({pci[d] for n in names for d in claims.get(n, []) if d in pci})
+            if len(cards) != 1:
+                continue
+            want = cards[0].replace(":", "-")
+            if (meta.get("labels") or {}).get(LABEL) != want:
+                call("PATCH", f"/api/v1/namespaces/{seg(ns)}/pods/{seg(meta['name'])}",
+                     {"metadata": {"labels": {LABEL: want}}}, "application/merge-patch+json")
+                print(f"{ns}/{meta['name']}: {LABEL}={want}", flush=True)
+
+
+    print(f"card labeler: driver {DRIVER}, namespaces {','.join(NAMESPACES)}, every {INTERVAL:g} s", flush=True)
+    while True:
+        try:
+            cycle()
+        except Exception as e:                                # keep going: the API may be briefly away
+            print(f"error: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        time.sleep(INTERVAL)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: card-labeler
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: card-labeler}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: card-labeler}
+    spec:
+      serviceAccountName: card-labeler
+      containers:
+      - name: labeler
+        # Any image with python3 works; on a cluster with no registry access, use one already in
+        # containerd, e.g. xpu-dynamo:phase2 with imagePullPolicy: Never.
+        # Pinned by digest (python:3.12-alpine, 3.12.16 on alpine 3.24.4, 2026-12-04): this pod holds a token that can patch pods.
+        image: python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+        imagePullPolicy: IfNotPresent
+        command: ["python3", "-u", "/app/card_labeler.py"]
+        env:
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+        # The workload namespaces to label. Each must also grant a RoleBinding (see the header).
+        - {name: NAMESPACES, value: "dynamo,vllm"}
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          runAsGroup: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 96Mi}
+        volumeMounts:
+        - {name: app, mountPath: /app, readOnly: true}
+      volumes:
+      - name: app
+        configMap: {name: card-labeler}

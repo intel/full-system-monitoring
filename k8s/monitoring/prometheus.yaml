@@ -1,0 +1,143 @@
+# Prometheus inside the cluster: the whole monitoring stack in Kubernetes, nothing in Docker.
+# Deploy it with k8s/monitoring/deploy-in-cluster.sh, which first builds its ConfigMap from the repo:
+#   prometheus.yml  = prometheus/prometheus-k8s.yml pointed at the in-cluster API (this pod's own
+#                     service-account token and CA, so no token file to copy)
+#   gpu_labels.yml, serving_mode.yml = the same rule files as Docker
+# Same scrape jobs, labels and rules as the Docker Prometheus, so every dashboard reads it unchanged.
+# It runs alongside a Docker stack without interfering: each Prometheus keeps its own data.
+#
+# Reach it: kubectl -n monitoring port-forward svc/prometheus 9091:9090   (then http://localhost:9091)
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  # Every file in this directory declares the namespace the same way: kubectl apply would otherwise
+  # drop the label xpumd.yaml's adminAccess claim needs. See xpumd.yaml.
+  labels:
+    resource.kubernetes.io/admin-access: "true"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: monitoring
+---
+# Read-only discovery: pods (dynamo-k8s, vllm-k8s) and nodes (xpumd-k8s, node-k8s), nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-in-cluster
+rules:
+- apiGroups: [""]
+  resources: ["pods", "nodes"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-in-cluster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-in-cluster
+subjects:
+- kind: ServiceAccount
+  name: prometheus
+  namespace: monitoring
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-data
+  namespace: monitoring
+spec:
+  accessModes: [ReadWriteOnce]
+  # The cluster's default StorageClass. 1 day of 5 s samples fits well inside this.
+  resources:
+    requests: {storage: 2Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  replicas: 1
+  strategy: {type: Recreate}        # one writer on the data volume
+  selector:
+    matchLabels: {app.kubernetes.io/name: prometheus}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: prometheus}
+      annotations:
+        # deploy-in-cluster.sh sets this to the config's checksum, so a config change restarts the pod.
+        monitoring.intel.com/config-hash: ""
+    spec:
+      serviceAccountName: prometheus
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+      containers:
+      - name: prometheus
+        image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+        args:
+        - --config.file=/etc/prometheus/prometheus.yml
+        - --storage.tsdb.path=/prometheus
+        # As in docker-compose.yml: 1 day, at most 512 MB. Raise both for longer history.
+        - --storage.tsdb.retention.time=1d
+        - --storage.tsdb.retention.size=512MB
+        - --query.max-concurrency=8
+        - --query.timeout=60s
+        # No --web.enable-lifecycle: it would expose unauthenticated reload / quit endpoints.
+        ports:
+        - {name: http, containerPort: 9090}
+        readinessProbe:
+          httpGet: {path: /-/ready, port: http}
+          periodSeconds: 10
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {memory: 1Gi}
+        volumeMounts:
+        - {name: config, mountPath: /etc/prometheus, readOnly: true}
+        - {name: data, mountPath: /prometheus}
+      volumes:
+      - name: config
+        configMap: {name: prometheus-config}
+      - name: data
+        persistentVolumeClaim: {claimName: prometheus-data}
+---
+# ClusterIP only: no authentication, so it is reached by Grafana in the cluster or a port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  selector: {app.kubernetes.io/name: prometheus}
+  ports:
+  - {name: http, port: 9090, targetPort: http}
+---
+# Prometheus and Grafana authenticate no one, so only pods in this namespace may connect: Grafana to
+# Prometheus. `kubectl port-forward` still works. Needs a CNI that enforces NetworkPolicy (Flannel does not).
+# The exporters run on the host network, which no NetworkPolicy covers: firewall 9471 and 9100 instead.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-grafana-from-namespace
+  namespace: monitoring
+spec:
+  podSelector:
+    matchExpressions:
+    - {key: app.kubernetes.io/name, operator: In, values: [prometheus, grafana]}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {}

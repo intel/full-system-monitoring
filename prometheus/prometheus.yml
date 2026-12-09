@@ -8,6 +8,8 @@ global:
 # Recording rules — derive friendly GPU card label from hw_gpu_info dynamically
 rule_files:
   - /etc/prometheus/gpu_labels.yml
+  # standalone / aggregated / disaggregated, per vLLM engine — see the file
+  - /etc/prometheus/serving_mode.yml
 
 scrape_configs:
   # xpumd v2.0 — GPU hardware metrics via Level Zero
@@ -26,9 +28,196 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9100"]
 
-  # vLLM inference endpoints — scraped directly every 5s
+  # ── Kubernetes: Dynamo, xpumd and node-exporter on ANY number of nodes ──────
+  #
+  # Dynamo runs on Kubernetes (k8s/dynamo/disagg.yaml). Off by default. To enable,
+  # follow docs/PHASE2-DESIGN.md: apply k8s/monitoring/prometheus-rbac.yaml, copy its token
+  # and the cluster CA into prometheus/k8s/, mount that directory (the commented line
+  # in docker-compose.yml), set api_server, uncomment these three jobs, and REMOVE the
+  # static xpumd / node jobs above — the node jobs below replace them, and keeping both
+  # scrapes the local node twice.
+  #
+  # Until the token is in place, use this static job INSTEAD of the pod-discovery
+  # dynamo-k8s job below. It lists the deployment's Service addresses, which works for one
+  # replica per role (as on the single-node test host).
+  # Recreating the deployment changes the addresses, so update them after every apply:
+  #
+  # - job_name: "dynamo-k8s"
+  #   scrape_interval: 5s
+  #   static_configs:
+  #     - targets: ["<frontend ClusterIP>:8000"]
+  #       labels: {dyn_role: frontend, dyn_stack: vllm-k8s}
+  #     - targets: ["<prefill worker ClusterIP>:9090"]
+  #       labels: {dyn_role: prefill, dyn_stack: vllm-k8s, dyn_card: "0000:18:00.0", pod: vllm-disagg-vllmprefillworker}
+  #     - targets: ["<decode worker ClusterIP>:9090"]
+  #       labels: {dyn_role: decode, dyn_stack: vllm-k8s, dyn_card: "0000:54:00.0", pod: vllm-disagg-vllmdecodeworker}
+  #
+  # kubectl -n dynamo get svc lists the ClusterIPs. The pod-discovery jobs below need none
+  # of this and follow the deployment automatically.
+  #
+  # Running Prometheus inside the cluster (kube-prometheus-stack) instead? Use
+  # k8s/monitoring/podmonitor-dynamo.yaml; it carries the same relabelling.
+  #
+  # Every target ends up with the SAME labels the Docker targets carry statically, so
+  # the dashboards need no Kubernetes-specific queries:
+  #   dyn_role   operator's nvidia.com/dynamo-component-type (frontend|prefill|decode;
+  #              an aggregated "worker" becomes decode, as on Docker), overridable
+  #              with the pod label monitoring.intel.com/dyn-role
+  #   dyn_stack  <namespace>/<DynamoGraphDeployment>, overridable with
+  #              monitoring.intel.com/dyn-stack
+  #   dyn_card   only when a pod pins its card: monitoring.intel.com/dyn-card
+  #   pod        process identity — every worker pod serves on the same port
+  #   node       which machine — joins a worker to ITS node's card, since every node
+  #              has its own 0000:18:00.0
+  #
+  # Pod discovery, never a Service: a Service load-balances across replicas, so each
+  # scrape would hit a random pod and every per-worker series would be garbage.
+  # Prometheus must be able to reach pod IPs: true on any cluster node (the CNI routes
+  # every node's pod CIDR), not true from outside the cluster network.
+  #
+  # - job_name: "dynamo-k8s"
+  #   scrape_interval: 5s
+  #   scrape_timeout: 4s
+  #   kubernetes_sd_configs:
+  #     - role: pod
+  #       api_server: https://<control-plane>:6443
+  #       tls_config:
+  #         ca_file: /etc/prometheus/k8s/ca.crt
+  #       authorization:
+  #         credentials_file: /etc/prometheus/k8s/token
+  #   relabel_configs:
+  #     # Dynamo pods: the operator types every component it creates. A plain
+  #     # Deployment can opt in with monitoring.intel.com/dyn-role instead.
+  #     - source_labels: [__meta_kubernetes_pod_label_nvidia_com_dynamo_component_type,
+  #                       __meta_kubernetes_pod_label_monitoring_intel_com_dyn_role]
+  #       regex: ".+;.*|.*;.+"
+  #       action: keep
+  #     - source_labels: [__meta_kubernetes_pod_phase]
+  #       regex: Running
+  #       action: keep
+  #     # One target per pod, by port NAME: the frontend's "http", the workers'
+  #     # "system" (DYN_SYSTEM_PORT). Drops the workers' "nixl" telemetry port.
+  #     - source_labels: [__meta_kubernetes_pod_container_port_name]
+  #       regex: http|system
+  #       action: keep
+  #     - source_labels: [__meta_kubernetes_pod_name]
+  #       target_label: pod
+  #     - source_labels: [__meta_kubernetes_namespace]
+  #       target_label: namespace
+  #     - source_labels: [__meta_kubernetes_pod_node_name]
+  #       target_label: node
+  #     - source_labels: [__meta_kubernetes_pod_label_nvidia_com_dynamo_component_type]
+  #       regex: (.+)
+  #       target_label: dyn_role
+  #     - source_labels: [dyn_role]
+  #       regex: worker
+  #       replacement: decode
+  #       target_label: dyn_role
+  #     - source_labels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_role]
+  #       regex: (.+)
+  #       target_label: dyn_role
+  #     - source_labels: [__meta_kubernetes_namespace,
+  #                       __meta_kubernetes_pod_label_nvidia_com_dynamo_graph_deployment_name]
+  #       separator: /
+  #       regex: ([^/]+/.+)
+  #       target_label: dyn_stack
+  #     - source_labels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_stack]
+  #       regex: (.+)
+  #       target_label: dyn_stack
+  #     # A label value cannot hold ":", so the pod says 0000-18-00.0; put the colons
+  #     # back so dyn_card joins xpumd's pci_bdf.
+  #     - source_labels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_card]
+  #       regex: '([0-9a-f]{4})-([0-9a-f]{2})-([0-9a-f]{2})\.([0-9a-f])'
+  #       replacement: '$1:$2:$3.$4'
+  #       target_label: dyn_card
+  #
+  # # xpumd and node-exporter once per node, wherever they run (DaemonSet with
+  # # hostNetwork, or Docker --net=host on each node). They must listen on the node's
+  # # InternalIP, not 127.0.0.1. `node` is what lets gpu_labels.yml keep two nodes'
+  # # 0000:18:00.0 apart.
+  # - job_name: "xpumd-k8s"
+  #   scrape_interval: 5s
+  #   scrape_timeout: 4s
+  #   kubernetes_sd_configs:
+  #     - role: node
+  #       api_server: https://<control-plane>:6443
+  #       tls_config:
+  #         ca_file: /etc/prometheus/k8s/ca.crt
+  #       authorization:
+  #         credentials_file: /etc/prometheus/k8s/token
+  #   relabel_configs:
+  #     - source_labels: [__meta_kubernetes_node_address_InternalIP]
+  #       replacement: $1:9471
+  #       target_label: __address__
+  #     - source_labels: [__meta_kubernetes_node_name]
+  #       target_label: node
+  #
+  # - job_name: "node-k8s"
+  #   scrape_interval: 5s
+  #   scrape_timeout: 4s
+  #   kubernetes_sd_configs:
+  #     - role: node
+  #       api_server: https://<control-plane>:6443
+  #       tls_config:
+  #         ca_file: /etc/prometheus/k8s/ca.crt
+  #       authorization:
+  #         credentials_file: /etc/prometheus/k8s/token
+  #   relabel_configs:
+  #     - source_labels: [__meta_kubernetes_node_address_InternalIP]
+  #       replacement: $1:9100
+  #       target_label: __address__
+  #     - source_labels: [__meta_kubernetes_node_name]
+  #       target_label: node
+  #
+  # # Plain vLLM pods (standalone, k8s/vllm/standalone.yaml), found the same way: no addresses
+  # # to keep up to date. A pod opts in with the label monitoring.intel.com/scrape: vllm and is
+  # # scraped on its port named "http". serving_mode.yml tags it standalone (no Dynamo labels,
+  # # no prefill/decode role); a pod labelled monitoring.intel.com/dyn-role: prefill|decode
+  # # (vLLM's own P/D, no Dynamo) is tagged disaggregated instead.
+  # - job_name: "vllm-k8s"
+  #   scrape_interval: 5s
+  #   scrape_timeout: 4s
+  #   kubernetes_sd_configs:
+  #     - role: pod
+  #       api_server: https://<control-plane>:6443
+  #       tls_config:
+  #         ca_file: /etc/prometheus/k8s/ca.crt
+  #       authorization:
+  #         credentials_file: /etc/prometheus/k8s/token
+  #   relabel_configs:
+  #     - source_labels: [__meta_kubernetes_pod_label_monitoring_intel_com_scrape]
+  #       regex: vllm
+  #       action: keep
+  #     # Dynamo pods belong to dynamo-k8s: scraping one in both jobs doubles every sum().
+  #     - source_labels: [__meta_kubernetes_pod_label_nvidia_com_dynamo_component_type]
+  #       regex: .+
+  #       action: drop
+  #     - source_labels: [__meta_kubernetes_pod_phase]
+  #       regex: Running
+  #       action: keep
+  #     - source_labels: [__meta_kubernetes_pod_container_port_name]
+  #       regex: http
+  #       action: keep
+  #     # Quickview and vLLM Inference name each engine by `pod` when it is set.
+  #     - source_labels: [__meta_kubernetes_pod_name]
+  #       target_label: pod
+  #     - source_labels: [__meta_kubernetes_namespace]
+  #       target_label: namespace
+  #     - source_labels: [__meta_kubernetes_pod_node_name]
+  #       target_label: node
+  #     - source_labels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_role]
+  #       regex: (.+)
+  #       target_label: dyn_role
+  #     - source_labels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_card]
+  #       regex: '([0-9a-f]{4})-([0-9a-f]{2})-([0-9a-f]{2})\.([0-9a-f])'
+  #       replacement: '$1:$2:$3.$4'
+  #       target_label: dyn_card
+
+  # Standalone vLLM inference endpoints — scraped directly every 5s
   # Ports without vLLM are marked "down" (no error, <1ms cost per empty port).
   # When vLLM starts on any port, metrics appear within 5 seconds.
+  # 8002 is NOT here: it is SGLang's port (the sglang job below). A port in both jobs would scrape
+  # the same engine twice and double every sum().
   - job_name: "vllm"
     scrape_interval: 5s
     scrape_timeout: 4s
@@ -37,10 +226,30 @@ scrape_configs:
       - targets:
           - "localhost:8000"
           - "localhost:8001"
-          - "localhost:8002"
           - "localhost:8003"
           - "localhost:8004"
           - "localhost:8005"
           - "localhost:8006"
           - "localhost:8007"
           - "localhost:8008"
+
+  # Standalone SGLang endpoints — the vllm job above, for SGLang. Start the engine with --enable-metrics
+  # and it serves sglang:* on /metrics of its API port. 8002 is this repo's SGLang port
+  # (docs/SGLANG.md); 30000-30008 is SGLang's own default range
+  # (sglang.launch_server defaults to 30000). Ports without SGLang are simply "down".
+  - job_name: "sglang"
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "localhost:8002"
+          - "localhost:30000"
+          - "localhost:30001"
+          - "localhost:30002"
+          - "localhost:30003"
+          - "localhost:30004"
+          - "localhost:30005"
+          - "localhost:30006"
+          - "localhost:30007"
+          - "localhost:30008"

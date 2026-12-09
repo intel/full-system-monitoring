@@ -76,6 +76,9 @@ services:
     volumes:
       - ./xpumd/config.yaml:/etc/xpumd/config.yaml:ro
     command: [ "--config", "/etc/xpumd/config.yaml" ]
+    # Same ceiling as the Kubernetes DaemonSet (k8s/monitoring/xpumd.yaml), which runs within it.
+    mem_limit: 256m
+    cpus: 0.5
 
   node-exporter:
     image: prom/node-exporter:latest
@@ -123,6 +126,10 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/gpu_labels.yml:/etc/prometheus/gpu_labels.yml:ro
+      - ./prometheus/serving_mode.yml:/etc/prometheus/serving_mode.yml:ro
+      # Kubernetes service-account token + cluster CA, for the k8s scrape jobs in
+      # prometheus.yml. Uncomment with them; see docs/PHASE2-DESIGN.md.
+      # - ./prometheus/k8s:/etc/prometheus/k8s:ro
       - prometheus_data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"

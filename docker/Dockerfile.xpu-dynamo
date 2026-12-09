@@ -1,0 +1,66 @@
+# Dynamo 1.7.1 on top of the upstream Intel XPU vLLM image.
+#
+# Why this base: vllm/vllm-openai-xpu:v0.34.0 already ships UCX built --with-ze=yes
+# (libuct_ze.so) and NIXL's UCX plugin, so there is no source build and no private
+# registry to authenticate against.
+#
+# Build:
+#   docker build -t xpu-dynamo:phase2 -f docker/Dockerfile.xpu-dynamo .
+#
+# To make it available to Kubernetes on this single node without any registry:
+#   docker save xpu-dynamo:phase2 | sudo ctr -n k8s.io images import -
+#   # then reference it with imagePullPolicy: Never
+
+# Pinned by digest so a re-pushed tag cannot change what gets built. The digest is the
+# multi-arch index that v0.34.0 resolved to on 2026-12-04; to move to a new release, take
+# its digest from `docker buildx imagetools inspect vllm/vllm-openai-xpu:<tag>`.
+FROM vllm/vllm-openai-xpu:v0.34.0@sha256:cb55d8cffeb1851c552c4b002a5e8be21daa99a51a678d53c57f271e7c16b3f0
+
+# The base image's entrypoint launches an OpenAI server. We launch dynamo.frontend or
+# dynamo.vllm instead, so hand control back to the command line.
+ENTRYPOINT []
+CMD ["bash"]
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Install ai-dynamo WITHOUT the [vllm] extra. That extra pulls the PyPI vllm wheel,
+# which is the CUDA build, and it would silently replace the XPU build this image
+# exists for. The guard below turns that failure mode into a failed build instead of
+# a container that starts and then cannot see /dev/dri.
+#
+# The guard reads the WHEEL METADATA rather than importing vllm. `import vllm` runs
+# device detection and dies with "Failed to infer device type" inside a build
+# container, which has no /dev/dri — verified on the B70 host, 2026-09-03. Metadata
+# is also the better signal: it reports 0.34.0+xpu, and it is precisely that `+xpu`
+# local version that disappears if the CUDA wheel gets substituted.
+RUN set -eu; \
+    V='import importlib.metadata as m; print(m.version("vllm"))'; \
+    before="$(python3 -c "$V")"; \
+    echo "vLLM before: $before"; \
+    pip install --no-cache-dir "ai-dynamo==1.7.1"; \
+    after="$(python3 -c "$V")"; \
+    echo "vLLM after:  $after"; \
+    if [ "$before" != "$after" ]; then \
+        echo "FATAL: installing ai-dynamo changed vLLM $before -> $after."; \
+        echo "The XPU build has been replaced. Pin ai-dynamo's deps or use --no-deps."; \
+        exit 1; \
+    fi; \
+    python3 -c 'import importlib.util as u, sys; miss=[m for m in ("dynamo.frontend","dynamo.vllm") if u.find_spec(m) is None]; sys.exit("FATAL: modules not installed: %s" % miss) if miss else print("dynamo modules present OK")'
+
+# XPU + NIXL runtime requirements (see docs/PHASE2-DESIGN.md).
+#   UCX_MEMTYPE_CACHE=n  — UCX's memory-type cache misidentifies Level Zero
+#                          allocations and corrupts KV transfers.
+#   VLLM_TARGET_DEVICE   — declared for any code that re-reads it at runtime.
+ENV UCX_MEMTYPE_CACHE=n \
+    VLLM_TARGET_DEVICE=xpu
+
+# Metrics ports: 8000 frontend, 9090 workers. DYN_SYSTEM_PORT is deliberately NOT set here:
+# dynamo.frontend pops it from its own environment and warns if it is present. On
+# Kubernetes the Dynamo operator sets DYN_SYSTEM_PORT=9090 on each worker pod; without it
+# a worker exposes no dynamo_component_* at all.
+EXPOSE 8000 9090
+
+LABEL org.opencontainers.image.title="xpu-dynamo" \
+      org.opencontainers.image.description="ai-dynamo 1.7.1 + vLLM 0.34.0 for Intel XPU" \
+      org.opencontainers.image.version="phase2"

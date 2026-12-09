@@ -19,7 +19,7 @@ Four containers on one Intel XPU host:
 | `xpumd` (Intel XPU Manager v2.0) | 9471 | Per-card GPU metrics via Level Zero |
 | `node-exporter` | 9100 | Host CPU, RAM, disk, network, hwmon temperatures |
 | `intel-xpu-prometheus` | 9090 | Scrapes all sources; 24 h / 512 MB retention |
-| `intel-xpu-grafana` | 3000 | Four auto-provisioned dashboards |
+| `intel-xpu-grafana` | 3000 | Auto-provisioned dashboards (four Phase 1, plus the Dynamo views) |
 
 Overhead: ~400 MB RAM, under 3% of one core.
 
@@ -72,7 +72,7 @@ cd full-system-monitoring
 ```
 
 The repository is self-contained: compose file, Prometheus config and recording
-rules, xpumd config, and all four dashboards.
+rules, xpumd config, and all the dashboards.
 
 **Volume paths in `docker-compose.yml` are relative to that file**, so all
 `docker compose` commands must run from the repository root.
@@ -141,13 +141,15 @@ reaches the containers without exposing them to the network. See README.md →
 
 ## Step 6 — vLLM ports
 
-Prometheus already scrapes **8000–8008**. Start vLLM on any of those and metrics
-appear within ~5 s — no config change, no restart:
+Prometheus already scrapes **8000–8001 and 8003–8008** for vLLM. Start vLLM on any of those and
+metrics appear within ~5 s — no config change, no restart. **8002 is reserved for SGLang** (the
+`sglang` job; see docs/SGLANG.md).
 
 ```bash
 docker run -d --net=host --device /dev/dri \
+  -v /dev/dri/by-path:/dev/dri/by-path:ro \
   -e ZE_AFFINITY_MASK=0 -e VLLM_TARGET_DEVICE=xpu \
-  intel/vllm:0.19.0-xpu \
+  intel/vllm:0.21.0-xpu \
   vllm serve Qwen/Qwen3-1.7B --port 8001 --dtype bfloat16 --enforce-eager
 ```
 
@@ -268,9 +270,40 @@ do not. Report what you observe; do not "fix" the config to chase a missing fiel
 
 ---
 
-## Validated on
+## Tested with
 
-8× and 2× Intel Arc Pro B70 (32 GB VRAM, `xe` driver) · Ubuntu 24.04 / 25.10 ·
-Docker 28.x / 29.x · XPU Manager v2.0.0 · vLLM 0.17.0-xpu / 0.19.0-xpu.
+**Tested with Intel XPU Manager 2.0:** `xpumd` v2.0.0 in the Docker Compose stack and v2.0.1 in the
+Kubernetes DaemonSet. GPU metrics come only from XPU Manager; vLLM, SGLang and Dynamo export no GPU
+hardware metrics of their own.
+
+| Platform | Tested |
+|---|---|
+| GPUs | 8× and 2× Intel Arc Pro B70 (32 GB VRAM, `xe` driver) |
+| OS | Ubuntu 24.04 / 25.10 / 26.04 (kernel 7.0) |
+| Docker | Docker Engine 28.x / 29.x, Compose v2 / 5.x |
+| Kubernetes (Phase 2) | v1.34.12, single node; Intel GPU DRA driver v0.12.1; Dynamo platform operator 1.3.0 |
+
+Every image below is public and pulls anonymously from Docker Hub (`docker.io`) or GitHub Container
+Registry (`ghcr.io`). The Kubernetes manifests and the Dockerfile pin each image by digest; the Docker
+Compose stack uses the tags shown, so `docker compose pull` picks up upstream fixes.
+
+| Image | Used by | Tested version |
+|---|---|---|
+| `ghcr.io/intel/xpumanager/xpumd:v2.0.0` | `docker-compose.yml` | Intel XPU Manager 2.0.0 |
+| `ghcr.io/intel/xpumanager/xpumd:v2.0.1@sha256:50945a31…` | `k8s/monitoring/xpumd.yaml` | Intel XPU Manager 2.0.1 |
+| `prom/node-exporter:latest` | `docker-compose.yml` | 1.13.1 |
+| `prom/node-exporter:v1.13.1@sha256:7296504d…` | `k8s/monitoring/node-exporter.yaml` | 1.13.1 |
+| `prom/prometheus:latest` | `docker-compose.yml` | 3.16.0 |
+| `prom/prometheus:v3.16.0@sha256:e0498764…` | `k8s/monitoring/prometheus.yaml` | 3.16.0 |
+| `grafana/grafana:latest` | `docker-compose.yml` | 13.3.2 and 13.4.0 |
+| `grafana/grafana:13.3.2@sha256:81556409…` | `k8s/monitoring/grafana.yaml` | 13.3.2 |
+| `python:3.12-alpine@sha256:c5ba3dee…` | `k8s/monitoring/card-labeler.yaml` | Python 3.12.16, Alpine 3.24 |
+| `vllm/vllm-openai-xpu:v0.34.0@sha256:cb55d8cf…` | `docker/Dockerfile.xpu-dynamo` (base image) | vLLM 0.34.0 (XPU) |
+| `intel/vllm:0.21.0-xpu` | vLLM example in README.md | vLLM 0.21 (XPU) |
+| `intel/sglang-dev@sha256:ea9ae4cc…` | docs/SGLANG.md | SGLang 0.5.24 |
+
+`xpu-dynamo:phase2`, which both Kubernetes inference manifests run, is **not published**: build it from
+`docker/Dockerfile.xpu-dynamo` (the public `vllm/vllm-openai-xpu:v0.34.0` plus `ai-dynamo==1.7.1` from
+PyPI) and import it into each node's containerd, as docs/k8s/RUNBOOK.md shows.
 
 Human-facing documentation: [README.md](README.md).

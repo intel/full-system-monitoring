@@ -1,0 +1,77 @@
+# promtool test rules prometheus/tests/serving_mode_test.yml
+# One engine of every kind, including the two the live test host cannot run at once.
+rule_files:
+  - ../serving_mode.yml
+evaluation_interval: 5s
+tests:
+  - interval: 5s
+    input_series:
+      # plain `vllm serve`
+      - series: 'vllm:num_requests_running{instance="127.0.0.1:8001", job="vllm", model_name="bge"}'
+        values: '0x20'
+      # Dynamo, aggregated: one combined backend worker
+      - series: 'vllm:num_requests_running{instance="localhost:8081", job="dynamo-worker", dynamo_component="backend", dynamo_namespace="dynamo-agg"}'
+        values: '1x20'
+      # Dynamo, disaggregated: prefill + decode in one deployment (k8s pods)
+      - series: 'vllm:num_requests_running{instance="10.244.0.23:9090", job="dynamo-k8s", dynamo_component="prefill", dynamo_namespace="dynamo-pd", dyn_role="prefill"}'
+        values: '0x20'
+      - series: 'vllm:num_requests_running{instance="10.244.0.24:9090", job="dynamo-k8s", dynamo_component="backend", dynamo_namespace="dynamo-pd", dyn_role="decode"}'
+        values: '2x20'
+      # vLLM's own P/D without Dynamo, roles set on the scrape targets
+      - series: 'vllm:num_requests_running{instance="localhost:8100", job="vllm", dyn_role="prefill"}'
+        values: '0x20'
+      # plain vLLM pods found by the vllm-k8s job: one standalone, one in vLLM's own P/D
+      - series: 'vllm:num_requests_running{instance="10.244.0.40:8000", job="vllm-k8s", pod="vllm-standalone-7c9d", namespace="vllm"}'
+        values: '0x20'
+      - series: 'vllm:num_requests_running{instance="10.244.0.41:8000", job="vllm-k8s", pod="vllm-pd-decode-0", namespace="vllm", dyn_role="decode"}'
+        values: '0x20'
+      # the same Dynamo worker scraped twice (the B70 host's duplicate target) -> still one mode
+      - series: 'vllm:num_requests_running{instance="127.0.0.1:8081", job="vllm", dynamo_component="backend", dynamo_namespace="dynamo-agg"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: vllm:engine_serving_mode
+        eval_time: 1m
+        exp_samples:
+          - labels: 'vllm:engine_serving_mode{instance="127.0.0.1:8001", job="vllm", serving_mode="standalone"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="localhost:8081", job="dynamo-worker", dynamo_namespace="dynamo-agg", serving_mode="aggregated"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="127.0.0.1:8081", job="vllm", dynamo_namespace="dynamo-agg", serving_mode="aggregated"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="10.244.0.23:9090", job="dynamo-k8s", dynamo_namespace="dynamo-pd", serving_mode="disaggregated"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="10.244.0.24:9090", job="dynamo-k8s", dynamo_namespace="dynamo-pd", serving_mode="disaggregated"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="localhost:8100", job="vllm", serving_mode="disaggregated"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="10.244.0.40:8000", job="vllm-k8s", serving_mode="standalone"}'
+            value: 1
+          - labels: 'vllm:engine_serving_mode{instance="10.244.0.41:8000", job="vllm-k8s", serving_mode="disaggregated"}'
+            value: 1
+
+  # SGLang on a single node: a plain `sglang.launch_server` is standalone. Labels as captured from the
+  # live engine (sglang 0.5.24 XPU). Scheduler gauges have one series per tp_rank: still one engine.
+  - interval: 5s
+    input_series:
+      - series: 'sglang:num_running_reqs{instance="localhost:8002", job="sglang", engine_type="unified", model_name="Qwen/Qwen3-0.6B", tp_rank="0"}'
+        values: '0x20'
+      - series: 'sglang:num_running_reqs{instance="localhost:30000", job="sglang", engine_type="unified", model_name="Qwen/Qwen3-8B", tp_rank="0"}'
+        values: '1x20'
+      - series: 'sglang:num_running_reqs{instance="localhost:30000", job="sglang", engine_type="unified", model_name="Qwen/Qwen3-8B", tp_rank="1"}'
+        values: '1x20'
+      # a vLLM engine alongside: must not appear in the SGLang series
+      - series: 'vllm:num_requests_running{instance="127.0.0.1:8001", job="vllm", model_name="bge"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: sglang:engine_serving_mode
+        eval_time: 1m
+        exp_samples:
+          - labels: 'sglang:engine_serving_mode{instance="localhost:8002", job="sglang", serving_mode="standalone"}'
+            value: 1
+          - labels: 'sglang:engine_serving_mode{instance="localhost:30000", job="sglang", serving_mode="standalone"}'
+            value: 1
+      - expr: vllm:engine_serving_mode
+        eval_time: 1m
+        exp_samples:
+          - labels: 'vllm:engine_serving_mode{instance="127.0.0.1:8001", job="vllm", serving_mode="standalone"}'
+            value: 1

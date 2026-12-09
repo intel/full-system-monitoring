@@ -1,0 +1,66 @@
+# The dynamo-k8s scrape job from prometheus/prometheus.yml, for a Prometheus that runs
+# INSIDE the cluster under the Prometheus Operator (kube-prometheus-stack). Same targets,
+# same labels, so the same dashboards work against either Prometheus.
+#
+#   kubectl apply -f k8s/monitoring/podmonitor-dynamo.yaml
+#
+# Your Prometheus must select it: kube-prometheus-stack only picks up PodMonitors whose
+# labels match podMonitorSelector (by default `release: <helm release name>`). Set
+# `release` below to yours, or set podMonitorSelectorNilUsesHelmValues=false.
+#
+# xpumd and node-exporter need `node` on their series too — in kube-prometheus-stack
+# node-exporter already has it; for xpumd add a `node` relabel from
+# __meta_kubernetes_pod_node_name to whatever monitor scrapes it.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: dynamo
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    any: true
+  # Every pod the Dynamo operator creates carries this label.
+  selector:
+    matchExpressions:
+    - key: nvidia.com/dynamo-component-type
+      operator: Exists
+  podMetricsEndpoints:
+  # Frontend
+  - port: http
+    interval: 5s
+    scrapeTimeout: 4s
+    relabelings: &labels
+    - sourceLabels: [__meta_kubernetes_pod_name]
+      targetLabel: pod
+    - sourceLabels: [__meta_kubernetes_namespace]
+      targetLabel: namespace
+    - sourceLabels: [__meta_kubernetes_pod_node_name]
+      targetLabel: node
+    - sourceLabels: [__meta_kubernetes_pod_label_nvidia_com_dynamo_component_type]
+      regex: (.+)
+      targetLabel: dyn_role
+    - sourceLabels: [dyn_role]
+      regex: worker
+      replacement: decode
+      targetLabel: dyn_role
+    - sourceLabels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_role]
+      regex: (.+)
+      targetLabel: dyn_role
+    - sourceLabels: [__meta_kubernetes_namespace, __meta_kubernetes_pod_label_nvidia_com_dynamo_graph_deployment_name]
+      separator: /
+      regex: ([^/]+/.+)
+      targetLabel: dyn_stack
+    - sourceLabels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_stack]
+      regex: (.+)
+      targetLabel: dyn_stack
+    - sourceLabels: [__meta_kubernetes_pod_label_monitoring_intel_com_dyn_card]
+      regex: '([0-9a-f]{4})-([0-9a-f]{2})-([0-9a-f]{2})\.([0-9a-f])'
+      replacement: '$1:$2:$3.$4'
+      targetLabel: dyn_card
+  # Workers — DYN_SYSTEM_PORT, which the operator names "system"
+  - port: system
+    interval: 5s
+    scrapeTimeout: 4s
+    relabelings: *labels

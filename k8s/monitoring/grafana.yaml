@@ -1,0 +1,123 @@
+# Grafana inside the cluster, next to prometheus.yaml. Deploy both with k8s/monitoring/deploy-in-cluster.sh,
+# which first builds the two ConfigMaps from the repo:
+#   grafana-provisioning  grafana/provisioning/, with the datasource pointed at the in-cluster Prometheus
+#   grafana-dashboards    every grafana/dashboards/*.json
+# The same dashboards and the same settings as the Docker Grafana (docker-compose.yml, where each one is
+# explained): anonymous read-only Viewer, no login form, nothing dials out.
+#
+# Reach it: kubectl -n monitoring port-forward svc/grafana 3001:3000   (then http://localhost:3001)
+# Over SSH from a laptop, forward that port as well: ssh -L 3001:localhost:3001 <node>
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  # Every file in this directory declares the namespace the same way: kubectl apply would otherwise
+  # drop the label xpumd.yaml's adminAccess claim needs. See xpumd.yaml.
+  labels:
+    resource.kubernetes.io/admin-access: "true"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: grafana}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: grafana}
+      annotations:
+        # deploy-in-cluster.sh sets this to the dashboards' checksum, so new dashboards restart the pod.
+        monitoring.intel.com/config-hash: ""
+    spec:
+      # Never calls the Kubernetes API, so it gets no service-account token.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+      containers:
+      - name: grafana
+        image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+        env:
+        # Inside the pod: reachable only through the ClusterIP Service or a port-forward.
+        - {name: GF_SERVER_HTTP_ADDR, value: "0.0.0.0"}
+        - {name: GF_SERVER_HTTP_PORT, value: "3000"}
+        - {name: GF_SERVER_ROOT_URL, value: "http://localhost:3001/"}
+        - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "true"}
+        - {name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer}
+        - {name: GF_AUTH_BASIC_ENABLED, value: "false"}
+        - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
+        - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+        - {name: GF_USERS_VIEWERS_CAN_EDIT, value: "false"}
+        - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+        - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+        - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+        - {name: GF_SNAPSHOTS_EXTERNAL_ENABLED, value: "false"}
+        - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+        - {name: GF_UNIFIED_ALERTING_ENABLED, value: "false"}
+        - {name: GF_SECURITY_ALLOW_EMBEDDING, value: "false"}
+        - {name: GF_SECURITY_COOKIE_SAMESITE, value: lax}
+        - {name: GF_SECURITY_CSRF_ALWAYS_CHECK, value: "true"}
+        - {name: GF_SECURITY_CSRF_TRUSTED_ORIGINS, value: localhost}
+        - {name: GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS, value: ""}
+        - {name: GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED, value: "true"}
+        - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
+        - {name: GF_PLUGINS_PREINSTALL_AUTO_UPDATE, value: "false"}
+        - {name: GF_PLUGINS_PLUGIN_ADMIN_ENABLED, value: "false"}
+        - {name: GF_FEATURE_TOGGLES_GRAFANAADVISOR, value: "false"}
+        - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/xpumd-single-node.json}
+        - {name: GF_DASHBOARDS_MIN_REFRESH_INTERVAL, value: 5s}
+        - {name: GF_DIAGNOSTICS_PROFILING_ENABLED, value: "false"}
+        - {name: GF_DIAGNOSTICS_TRACING_ENABLED, value: "false"}
+        - {name: GF_DATAPROXY_TIMEOUT, value: "90"}
+        - {name: GF_DATAPROXY_MAX_IDLE_CONNECTIONS_PER_HOST, value: "16"}
+        - {name: GF_DATABASE_WAL, value: "true"}
+        - {name: GF_LOG_LEVEL, value: info}
+        ports:
+        - {name: http, containerPort: 3000}
+        readinessProbe:
+          httpGet: {path: /api/health, port: http}
+          periodSeconds: 10
+        securityContext:
+          readOnlyRootFilesystem: true      # it writes only to /var/lib/grafana and /tmp, both emptyDir
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {memory: 768Mi}
+        volumeMounts:
+        - {name: provisioning, mountPath: /etc/grafana/provisioning, readOnly: true}
+        - {name: dashboards, mountPath: /var/lib/grafana/dashboards, readOnly: true}
+        - {name: data, mountPath: /var/lib/grafana}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: provisioning
+        configMap:
+          name: grafana-provisioning
+          items:
+          - {key: datasources.yml, path: datasources/prometheus.yml}
+          - {key: dashboards.yml, path: dashboards/dashboards.yml}
+      - name: dashboards
+        configMap: {name: grafana-dashboards}
+      # Dashboards and datasource come from the ConfigMaps; nothing else needs to survive a restart.
+      - name: data
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+---
+# ClusterIP only: anonymous access is on, so keep it off the network and reach it by port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  selector: {app.kubernetes.io/name: grafana}
+  ports:
+  - {name: http, port: 3000, targetPort: http}
