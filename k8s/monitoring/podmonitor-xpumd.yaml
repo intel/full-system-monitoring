@@ -1,0 +1,24 @@
+# The xpumd DaemonSet (xpumd.yaml) for a Prometheus that runs INSIDE the cluster under the Prometheus
+# Operator (kube-prometheus-stack). Adds `node`, which gpu_labels.yml needs to keep two nodes'
+# 0000:18:00.0 apart. kube-prometheus-stack brings its own node-exporter, already labelled.
+#
+#   kubectl apply -f k8s/monitoring/podmonitor-xpumd.yaml
+#
+# As in podmonitor-dynamo.yaml, set `release` to your kube-prometheus-stack release.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: xpumd
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: xpumd}
+  podMetricsEndpoints:
+  - port: metrics
+    interval: 5s
+    scrapeTimeout: 4s
+    relabelings:
+    - sourceLabels: [__meta_kubernetes_pod_node_name]
+      targetLabel: node

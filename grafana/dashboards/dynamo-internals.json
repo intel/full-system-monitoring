@@ -1,0 +1,2127 @@
+{
+  "uid": "dynamo-internals",
+  "title": "Dynamo P/D — Internals & per-worker detail",
+  "description": "The debug surface: everything split per worker, per endpoint, per error type. You come here with a hypothesis from one of the other three dashboards, not to browse.\n\nTwo open rows: the engines per role (running vs waiting, tokens/s, KV cache) and scheduling (what is queued, which worker got it, concurrent sequences vs max_num_seqs). Topology, worker admission and runtime, and each component's own timings are kept in collapsed Details rows below; Grafana runs none of their queries until they are opened. Refreshes every 30 s.\n\nRules of thumb that only this dashboard can settle: uneven series across workers of the same role means the routing policy is not balancing; a sawtooth in component uptime is a worker restart, and is the first thing to check when metrics reset.",
+  "tags": [
+    "dynamo",
+    "inference",
+    "phase2",
+    "prefill-decode",
+    "internals"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "id": null,
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "DS",
+        "label": "Metrics",
+        "type": "datasource",
+        "query": "prometheus",
+        "regex": "",
+        "options": [],
+        "refresh": 1,
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        }
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(dynamo_frontend_requests_total, model)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(dynamo_frontend_requests_total, model)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ],
+          "selected": true
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Dynamo views",
+      "type": "dashboards",
+      "tags": [
+        "dynamo"
+      ],
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": true,
+      "tooltip": "Overview · Latency · Disaggregation · Internals"
+    },
+    {
+      "title": "Quickview",
+      "url": "/d/xpumd-quickview",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "GPU + vLLM + CPU on one screen"
+    },
+    {
+      "title": "GPU hardware",
+      "url": "/d/xpumd-single-node",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "All eight cards — utilisation, VRAM, power, frequency, temperature. Phase 1, unchanged"
+    },
+    {
+      "title": "Host CPU / RAM",
+      "url": "/d/system-resources",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "CPU cores, RAM, disk I/O, network — Phase 1, unchanged"
+    },
+    {
+      "title": "vLLM engine",
+      "url": "/d/vllm-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "Unsplit engine vllm:* metrics — Phase 1, unchanged"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "vLLM engines, per role — running vs waiting, tokens/s, KV cache",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Running vs waiting, per role",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (dynamo_component, dyn_role, worker_id) (vllm:num_requests_running unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})",
+          "legendFormat": "running · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (dynamo_component, dyn_role, worker_id) (vllm:num_requests_waiting unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})",
+          "legendFormat": "waiting · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Live load and queue depth inside the engine's own scheduler, per stage. Waiting on the prefill worker with an idle decode worker is the classic prefill-bound signature — and the reason to scale the two roles independently.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=2&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Tokens/s — prompt (prefill) vs generation (decode)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (dynamo_component, dyn_role, worker_id) (rate(vllm:prompt_tokens_total[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})",
+          "legendFormat": "prompt tokens/s · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (dynamo_component, dyn_role, worker_id) (rate(vllm:generation_tokens_total[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})",
+          "legendFormat": "generation tokens/s · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Prefill work in versus decode throughput out. In a healthy disaggregated deployment prompt tokens land almost entirely on the prefill worker and generation tokens almost entirely on the decode worker; overlap means requests are being served locally instead of remotely prefilled.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=3&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "KV cache usage per role",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (dynamo_component, dyn_role, worker_id) (vllm:kv_cache_usage_perc unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})",
+          "legendFormat": "{{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "KV occupancy as the engine reports it (0.0-1.0 despite the `perc` name). Decode workers hold KV for the whole generation, prefill workers hand theirs over and release it — so a prefill worker pinned high means transfers are not draining. Above ~90% on decode, requests start queueing on KV capacity and preemptions follow.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=4&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Worker request duration per worker — p50 / p90 / p99",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.50, sum by (dyn_proc, dynamo_component, le)(max by (dyn_proc, dynamo_component, le) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_bucket{dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))))",
+          "legendFormat": "p50 — {{dynamo_component}} · {{dyn_proc}}"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.90, sum by (dyn_proc, dynamo_component, le)(max by (dyn_proc, dynamo_component, le) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_bucket{dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))))",
+          "legendFormat": "p90 — {{dynamo_component}} · {{dyn_proc}}"
+        },
+        {
+          "refId": "C",
+          "expr": "1000 * histogram_quantile(0.99, sum by (dyn_proc, dynamo_component, le)(max by (dyn_proc, dynamo_component, le) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_bucket{dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))))",
+          "legendFormat": "p99 — {{dynamo_component}} · {{dyn_proc}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Every worker's own latency distribution, side by side. Full width because with more than two workers the legend is the panel: one worker's p99 standing apart from its peers is the whole finding.",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=5&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Scheduling — what is queued, and which worker got it",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "Scheduled work per worker (live)",
+      "description": "The router's own accounting of what it has assigned to each worker, one row per worker. Both columns come from the frontend (dynamo_frontend_worker_active_*), so they are guaranteed to share the same worker_id namespace and always join.\n\nNOTE: Prometheus has no per-request identity — there is no metric carrying request IDs, prompts or arrival times. This is as close to 'the scheduled jobs' as the metric surface gets: how much work each worker currently holds. For individual requests you need tracing (DYN_TRACING_ENABLED) or the frontend request log.\n\nIn AGGREGATED mode every worker reports worker_type=\"decode\" and both columns are populated by the one combined worker.",
+      "targets": [
+        {
+          "refId": "A",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "",
+          "expr": "sum by (worker_id, worker_type, dp_rank) (dynamo_frontend_worker_active_prefill_tokens)"
+        },
+        {
+          "refId": "B",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "",
+          "expr": "sum by (worker_id) (dynamo_frontend_worker_active_decode_blocks)"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "worker_id",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Time 1": true,
+              "Time 2": true
+            },
+            "renameByName": {
+              "worker_id": "Worker ID",
+              "worker_type": "Role",
+              "dp_rank": "DP rank",
+              "Value #A": "Active prefill tokens",
+              "Value #B": "Active decode blocks"
+            },
+            "indexByName": {
+              "worker_id": 0,
+              "worker_type": 1,
+              "dp_rank": 2,
+              "Value #A": 3,
+              "Value #B": 4
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Worker ID"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Active.*"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "id": 7,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 0,
+        "y": 16
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=7&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Waiting to be scheduled vs dispatched",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(dynamo_frontend_stage_requests{stage=\"preprocess\"})",
+          "legendFormat": "preprocess — tokenizing, not yet routed"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(dynamo_frontend_stage_requests{stage=\"route\"})",
+          "legendFormat": "route — waiting for a worker to be chosen"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(dynamo_frontend_stage_requests{stage=\"dispatch\"})",
+          "legendFormat": "dispatch — scheduled, awaiting the backend"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(dynamo_frontend_router_queue_pending_requests)",
+          "legendFormat": "router queue — pending requests"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "The scheduling funnel, in order. `route` is the scheduling queue proper: requests the frontend has accepted but not yet assigned to a worker, because every worker is at capacity (or the KV router is still choosing). `dispatch` is already-assigned work waiting on the backend, so it contains backend prefill time and is NOT queue delay.\n\nReading it: height in `route` means add workers; height in `dispatch` with an empty `route` means the workers you have are slow, not oversubscribed.",
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 10,
+        "y": 16
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=8&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Requests scheduled per worker",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (dynamo_component, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"})\n  * on(worker_id) group_left(hw_name, dyn_role, node) (max by (worker_id, hw_name, dyn_role, node) (label_replace(max by (worker_id, dyn_card, dyn_role, node) (dynamo_component_uptime_seconds{dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") * on(node, pci_bdf) group_left(hw_name) (max by (node, pci_bdf, hw_name) (gpu:utilization) * 0 + 1)) * 0 + 1)",
+          "legendFormat": "{{dyn_role}} · {{hw_name}} {{node}}"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (dynamo_component, worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"})\n  unless on(worker_id) (max by (worker_id) (dynamo_component_uptime_seconds{dyn_card!=\"\"}))",
+          "legendFormat": "{{dynamo_component}} · {{worker_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Counted at the worker rather than at the router, so this is what actually landed. Compare with the table: a worker holding decode blocks but showing no inflight requests has finished its work and is still caching KV.\n\nUneven series across workers of the same role = the routing policy is not balancing. Perfectly even = round-robin.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 24
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=9&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Concurrent sequences vs max_num_seqs",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (worker_id) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"}))",
+          "legendFormat": "scheduled sequences"
+        },
+        {
+          "refId": "B",
+          "expr": "dynamo_frontend_model_max_num_seqs{model=~\"$model\"}",
+          "legendFormat": "max_num_seqs (engine budget)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Raw counts, deliberately not a ratio: max_num_seqs is the budget the engine registered for ONE worker, while the scheduled count is summed across all of them. With a single worker the two are directly comparable and the top line is the ceiling. Touching it means the engine is batching at capacity and further load turns into `route` queue depth, then HTTP 529s.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 24
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=10&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Active prefill tokens vs max_num_batched_tokens",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(dynamo_frontend_worker_active_prefill_tokens)",
+          "legendFormat": "active prefill tokens"
+        },
+        {
+          "refId": "B",
+          "expr": "dynamo_frontend_model_max_num_batched_tokens{model=~\"$model\"}",
+          "legendFormat": "max_num_batched_tokens (engine budget)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "The token-budget view of the same scheduler. vLLM's scheduler admits work until either max_num_seqs or max_num_batched_tokens is hit, so whichever of these two panels reaches its ceiling first tells you which knob is binding. Long prompts bind on tokens; many short prompts bind on seqs.\n\nThe cost of the scheduling decision itself is on the Disaggregation dashboard (dynamo_router_overhead_scheduling_ms), and only exists with --router-mode kv.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 24
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-internals?viewPanel=11&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Details · topology and throughput: components, pipeline, uptime, model configuration",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "panels": [
+        {
+          "type": "table",
+          "title": "Registered Dynamo components (live)",
+          "description": "Every Dynamo process currently exposing dynamo_component_* on its system port (DYN_SYSTEM_PORT): one row per process, however many times it is scraped.\n\ndynamo_component_uptime_seconds carries no dynamo_component label, so Component is joined in by worker_id from the worker's `generate` endpoint. A blank Component is a process with no generate endpoint (the frontend). Role is the target's role label. Card is the GPU's name (gpu-N, as in the card dropdowns), blank where the process is not pinned to a card.\n\nNode and Pod come from Kubernetes discovery and say where each process runs on a multi-node cluster; they are blank on a Docker host.",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(((max by (worker_id, dynamo_namespace, dyn_role, dyn_card, node, pod) (dynamo_component_uptime_seconds)\n  * on(node, dyn_card) group_left(hw_name) (label_replace(max by (node, pci_bdf, hw_name) (gpu:utilization), \"dyn_card\", \"$1\", \"pci_bdf\", \"(.+)\") * 0 + 1))\n or (max by (worker_id, dynamo_namespace, dyn_role, dyn_card, node, pod) (dynamo_component_uptime_seconds)\n unless on(worker_id, pod) (max by (worker_id, dynamo_namespace, dyn_role, dyn_card, node, pod) (dynamo_component_uptime_seconds)\n  * on(node, dyn_card) group_left(hw_name) (label_replace(max by (node, pci_bdf, hw_name) (gpu:utilization), \"dyn_card\", \"$1\", \"pci_bdf\", \"(.+)\") * 0 + 1))))\n + on(worker_id) group_left(dynamo_component) (0 * max by (worker_id, dynamo_component) (dynamo_component_inflight_requests{dynamo_endpoint=\"generate\"})))\nor on(worker_id) ((max by (worker_id, dynamo_namespace, dyn_role, dyn_card, node, pod) (dynamo_component_uptime_seconds)\n  * on(node, dyn_card) group_left(hw_name) (label_replace(max by (node, pci_bdf, hw_name) (gpu:utilization), \"dyn_card\", \"$1\", \"pci_bdf\", \"(.+)\") * 0 + 1))\n or (max by (worker_id, dynamo_namespace, dyn_role, dyn_card, node, pod) (dynamo_component_uptime_seconds)\n unless on(worker_id, pod) (max by (worker_id, dynamo_namespace, dyn_role, dyn_card, node, pod) (dynamo_component_uptime_seconds)\n  * on(node, dyn_card) group_left(hw_name) (label_replace(max by (node, pci_bdf, hw_name) (gpu:utilization), \"dyn_card\", \"$1\", \"pci_bdf\", \"(.+)\") * 0 + 1))))",
+              "instant": true,
+              "format": "table",
+              "legendFormat": ""
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "job": true,
+                  "dyn_card": true
+                },
+                "renameByName": {
+                  "dynamo_component": "Component",
+                  "dyn_role": "Role",
+                  "hw_name": "Card",
+                  "dynamo_namespace": "Dynamo namespace",
+                  "node": "Node",
+                  "pod": "Pod",
+                  "worker_id": "Worker ID",
+                  "Value": "Uptime (s)"
+                },
+                "indexByName": {
+                  "dynamo_component": 0,
+                  "dyn_role": 1,
+                  "node": 2,
+                  "hw_name": 3,
+                  "pod": 4,
+                  "dynamo_namespace": 5,
+                  "worker_id": 6,
+                  "Value": 7
+                }
+              }
+            },
+            {
+              "id": "sortBy",
+              "options": {
+                "fields": {},
+                "sort": [
+                  {
+                    "field": "Component"
+                  },
+                  {
+                    "field": "Role"
+                  }
+                ]
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "left",
+                "filterable": true
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Uptime (s)"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "s"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm"
+          },
+          "id": 13,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 10,
+            "x": 0,
+            "y": 32
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=13&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "Request pipeline stages by phase  ★",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (stage, phase) (dynamo_frontend_stage_requests)",
+              "legendFormat": "{{stage}} / {{phase}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The orchestration panel. dynamo_frontend_stage_requests splits every in-flight frontend request into exactly one stage — preprocess (tokenize/template), route (worker selection, incl. KV-router queue), dispatch (transport + waiting for the backend's first response, so it contains backend prefill time).\n\nThe `phase` label tells you the mode straight from the data: `aggregated` for a single combined worker, `prefill`/`decode` once disaggregation is on. preprocess reports an empty phase.\n\nSustained height in `route` = no worker free; in `dispatch` = the worker is slow to first token.",
+          "gridPos": {
+            "h": 8,
+            "w": 14,
+            "x": 10,
+            "y": 32
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=14&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "type": "timeseries",
+          "title": "Throughput — requests/s and output tokens/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_frontend_requests_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "requests/s"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(rate(dynamo_frontend_output_tokens_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "output tokens/s"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Both series share an axis; requests/s is normally orders of magnitude smaller than tokens/s, so use the legend values rather than the shape.",
+          "gridPos": {
+            "h": 6,
+            "w": 8,
+            "x": 0,
+            "y": 40
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=15&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "type": "timeseries",
+          "title": "Component uptime",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (worker_id, dyn_role, dynamo_namespace) (dynamo_component_uptime_seconds)",
+              "legendFormat": "{{dyn_role}} · worker={{worker_id}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "s",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "A sawtooth here is a worker restart — the first thing to check when metrics reset or the topology table changes.\n\nLegended by worker_id and dyn_role, not dynamo_component/dynamo_endpoint: this metric carries NEITHER of those on the B70 host, so the obvious legend renders as a bare dash. It is the one dynamo_component_* metric that is not split by endpoint — one series per process, frontend included.",
+          "gridPos": {
+            "h": 6,
+            "w": 8,
+            "x": 8,
+            "y": 40
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=16&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "type": "timeseries",
+          "title": "Model configuration as registered by workers",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "dynamo_frontend_model_total_kv_blocks{model=~\"$model\"}",
+              "legendFormat": "total KV blocks"
+            },
+            {
+              "refId": "B",
+              "expr": "dynamo_frontend_model_max_num_seqs{model=~\"$model\"}",
+              "legendFormat": "max num seqs"
+            },
+            {
+              "refId": "C",
+              "expr": "dynamo_frontend_model_max_num_batched_tokens{model=~\"$model\"}",
+              "legendFormat": "max batched tokens"
+            },
+            {
+              "refId": "D",
+              "expr": "dynamo_frontend_model_context_length{model=~\"$model\"}",
+              "legendFormat": "context length"
+            },
+            {
+              "refId": "E",
+              "expr": "dynamo_frontend_model_kv_cache_block_size{model=~\"$model\"}",
+              "legendFormat": "KV block size"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Populated from worker backend registration — this is what the engine actually came up with on this host, not what you asked for. Flat lines are correct; a step means a worker re-registered.",
+          "gridPos": {
+            "h": 6,
+            "w": 8,
+            "x": 16,
+            "y": 40
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=17&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Details · worker admission and runtime: admission queue, task pool, rejections, errors",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 46
+      },
+      "panels": [
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "Admission queue — depth vs capacity",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_queue_depth, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "queue depth — {{dyn_proc}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_queue_capacity, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "queue capacity — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "dynamo_work_handler_queue_depth is the bounded work queue inside the worker: requests that have arrived and are waiting for the dispatcher to pick them up. Capacity is a static gauge, so it draws the ceiling.\n\nThis is a DIFFERENT queue from the frontend's `route` stage. Depth here means the request already reached the worker and is waiting on the worker's own concurrency limit — the frontend thinks it has been dispatched. Depth approaching capacity is what produces enqueue rejections.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 47
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=19&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Task pool — active vs capacity",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_pool_active_tasks, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "active tasks — {{dyn_proc}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_pool_capacity, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "pool capacity — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Concurrently executing handler tasks against the configured pool size. Active pinned at capacity while the admission queue grows is the signature of a worker that is compute-bound rather than starved.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 47
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=20&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "Enqueue rejections",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_work_handler_enqueue_rejected_total[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "rejected/s — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The worker refusing work because its bounded queue was full. Must stay at zero. Non-zero here and HTTP 529s at the frontend are the same event seen from both ends — the Overview counts the frontend side.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 47
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=21&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "Runtime saturation — Dynamo's own async runtime",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_tokio_worker_busy_ratio, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "busy ratio — {{dyn_proc}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_tokio_global_queue_depth, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "global queue depth — {{dyn_proc}}"
+            },
+            {
+              "refId": "C",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(dynamo_tokio_blocking_queue_depth, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "blocking queue depth — {{dyn_proc}}"
+            },
+            {
+              "refId": "D",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_frontend_event_loop_stall_total[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "event loop stalls/s — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "A high busy ratio with a growing global queue means Dynamo's RUNTIME is the bottleneck — not the engine, not the card. No other panel can say that.\n\nPer-process, legended by port: the frontend and each worker (DYN_SYSTEM_PORT) appear separately, once each even when scraped twice; there is no dynamo_component label on these, they are process-wide gauges.\n\nEvent-loop stalls should be flat zero; any slope means a blocking call landed on an async thread.\n\nSCALE WARNING: a live scrape on the B70 test host read busy_ratio on a 0-1000 scale (>950 = saturated), while the v1.4.1 source documents 0-1. The panel plots the raw value and does not scale it — read the legend: values near 1 mean the 0-1 form, values in the hundreds mean per-mille.",
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 0,
+            "y": 54
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=22&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "type": "timeseries",
+          "title": "Worker errors & cancellations",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dyn_proc, error_type)(max by (dyn_proc, error_type) (label_replace(label_replace(rate(dynamo_component_errors_total[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "error {{error_type}} — {{dyn_proc}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_component_cancellation_total[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "cancelled — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "error_type localises the failure: deserialization/invalid_message (ingress), response_stream (before generate), generate (the engine itself — the one that means inference failed), publish_response / publish_final (streaming back). Note publish_response also fires on client cancellation.",
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 12,
+            "y": 54
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=23&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "Details · prefill ⇄ decode components: timings, throughput, in-flight, endpoints, data plane",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "panels": [
+        {
+          "id": 25,
+          "type": "timeseries",
+          "title": "Prefill worker processing time",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_sum{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))) / (sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_count{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))) > 0)",
+              "legendFormat": "avg — {{dyn_proc}}"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * histogram_quantile(0.99, sum by (dyn_proc, le)(max by (dyn_proc, le) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_bucket{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))))",
+              "legendFormat": "p99 — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Prefill compute AND the NIXL KV-cache transfer to the decode worker. Empty in aggregated mode — no `prefill` component exists. avg > 5 s or p99 > 10 s means the prefill worker is saturated.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 62
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=25&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "type": "timeseries",
+          "title": "Decode worker request duration",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_sum{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))) / (sum by (dyn_proc)(max by (dyn_proc) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_count{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))) > 0)",
+              "legendFormat": "avg — {{dyn_proc}}"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * histogram_quantile(0.99, sum by (dyn_proc, le)(max by (dyn_proc, le) (label_replace(label_replace(rate(dynamo_component_request_duration_seconds_bucket{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval]), \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\"))))",
+              "legendFormat": "p99 — {{dyn_proc}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The FULL decode session for all output tokens, not time to first token. In aggregated mode this is the whole request (prefill + decode), so it tracks the frontend E2E latency.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 62
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=26&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "type": "timeseries",
+          "title": "Component latency — prefill vs decode vs frontend",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * sum(rate(dynamo_component_request_duration_seconds_sum{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval])) / (sum(rate(dynamo_component_request_duration_seconds_count{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval])) > 0)",
+              "legendFormat": "prefill avg"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * sum(rate(dynamo_component_request_duration_seconds_sum{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval])) / (sum(rate(dynamo_component_request_duration_seconds_count{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval])) > 0)",
+              "legendFormat": "decode avg"
+            },
+            {
+              "refId": "C",
+              "expr": "1000 * sum(rate(dynamo_frontend_request_duration_seconds_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_request_duration_seconds_count{model=~\"$model\"}[$__rate_interval])) > 0)",
+              "legendFormat": "frontend E2E avg"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Only dynamo_endpoint=\"generate\" is counted, so maintenance RPCs like clear_kv_blocks are excluded. Frontend E2E is drawn alongside so you can see how much of the request the components account for.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 62
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=27&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "type": "timeseries",
+          "title": "Throughput — prefill vs decode",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (worker_id)(max by (worker_id) (rate(dynamo_component_requests_total{dynamo_component=\"prefill\",dynamo_endpoint=\"generate\"}[$__rate_interval])))",
+              "legendFormat": "prefill — {{worker_id}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (worker_id)(max by (worker_id) (rate(dynamo_component_requests_total{dynamo_component=\"backend\",dynamo_endpoint=\"generate\"}[$__rate_interval])))",
+              "legendFormat": "decode — {{worker_id}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "reqps",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "In a healthy disaggregated deployment these two rates track each other — one prefill call per decode call. A divergence means requests are being handled locally instead of remotely prefilled.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 69
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=28&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "type": "timeseries",
+          "title": "Requests in flight per component",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (dynamo_component, dynamo_endpoint, worker_id) (dynamo_component_inflight_requests)\n  * on(worker_id) group_left(hw_name, dyn_role, node) (max by (worker_id, hw_name, dyn_role, node) (label_replace(max by (worker_id, dyn_card, dyn_role, node) (dynamo_component_uptime_seconds{dyn_card!=\"\"}), \"pci_bdf\", \"$1\", \"dyn_card\", \"(.+)\") * on(node, pci_bdf) group_left(hw_name) (max by (node, pci_bdf, hw_name) (gpu:utilization) * 0 + 1)) * 0 + 1)",
+              "legendFormat": "{{dyn_role}} · {{hw_name}} {{node}} · {{dynamo_endpoint}}"
+            },
+            {
+              "refId": "B",
+              "expr": "max by (dynamo_component, dynamo_endpoint, worker_id) (dynamo_component_inflight_requests)\n  unless on(worker_id) (max by (worker_id) (dynamo_component_uptime_seconds{dyn_card!=\"\"}))",
+              "legendFormat": "{{dynamo_component}} · {{worker_id}} · {{dynamo_endpoint}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "dynamo_component_inflight_requests, split by role. Shows how the orchestrator is actually spreading concurrency across workers. The Overview shows the same numbers as a bar gauge when you only need the balance.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 69
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=29&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 30,
+          "type": "timeseries",
+          "title": "Requests by endpoint (incl. maintenance RPCs)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dynamo_component, dynamo_endpoint)(max by (worker_id, dynamo_component, dynamo_endpoint) (rate(dynamo_component_requests_total[$__rate_interval])))",
+              "legendFormat": "{{dynamo_component}}/{{dynamo_endpoint}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "reqps",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Unfiltered by endpoint, so clear_kv_blocks and worker_kv_indexer_query_dp0 show up here. Useful for spotting KV-indexer chatter or unexpected cache flushes.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 69
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=30&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 31,
+          "type": "timeseries",
+          "title": "Per-worker active prefill tokens",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "dynamo_frontend_worker_active_prefill_tokens",
+              "legendFormat": "{{worker_type}} · worker={{worker_id}} · dp={{dp_rank}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The router's own view of each worker's load, published by the frontend. worker_type is prefill/decode in disaggregated mode; in AGGREGATED mode every worker reports worker_type=\"decode\", so this panel still works — it just shows the combined worker's prefill backlog.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 76
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=31&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 32,
+          "type": "timeseries",
+          "title": "Per-worker active decode blocks",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "dynamo_frontend_worker_active_decode_blocks",
+              "legendFormat": "{{worker_type}} · worker={{worker_id}} · dp={{dp_rank}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "KV decode blocks currently held per worker, as the router sees them. Together with the prefill-tokens panel this is the input to KV-aware routing decisions.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 76
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=32&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 33,
+          "type": "timeseries",
+          "title": "Component data plane (bytes/s)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (dynamo_component, worker_id)(max by (worker_id, dynamo_component) (rate(dynamo_component_request_bytes_total{dynamo_endpoint=\"generate\"}[$__rate_interval])))",
+              "legendFormat": "in — {{dynamo_component}} {{worker_id}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (dynamo_component, worker_id)(max by (worker_id, dynamo_component) (rate(dynamo_component_response_bytes_total{dynamo_endpoint=\"generate\"}[$__rate_interval])))",
+              "legendFormat": "out — {{dynamo_component}} {{worker_id}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "Bps",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Request/response payload bytes over the Dynamo request plane. This is NOT the KV-cache transfer — NIXL moves KV on its own path and exports its own metrics, on the Disaggregation dashboard.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 76
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-internals?viewPanel=33&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+# Serving mode of every vLLM and SGLang engine Prometheus scrapes — one of three:
+#
+#   standalone     plain vLLM (`vllm serve`): no Dynamo metrics on it and no prefill /
+#                  decode role. One engine does prefill and decode for every request.
+#   aggregated     a Dynamo worker in a Dynamo deployment that has NO prefill worker:
+#                  the worker does both phases itself (dynamo_component="backend").
+#   disaggregated  a Dynamo worker in a deployment that HAS a prefill worker, so prefill
+#                  and decode run in separate engines and NIXL moves the KV cache between
+#                  them. A plain engine whose target is labelled dyn_role=prefill|decode
+#                  (vLLM's own P/D, no Dynamo) also counts.
+#
+# The deployment is Dynamo's own dynamo_namespace label, which every Dynamo series
+# carries on Docker and on Kubernetes alike, so this needs no labels of ours.
+#
+#   vllm:engine_serving_mode{instance, job, serving_mode[, dynamo_namespace]} = 1
+#
+# Dashboards join it with  * on(instance, job) group_left(serving_mode)  and keep the
+# raw series via  or (X unless on(instance, job) vllm:engine_serving_mode)  so a
+# Prometheus without this file loses the tag, never the data.
+#
+# SGLang runs on a single node only, one engine per card: every SGLang engine is standalone.
+#
+#   sglang:engine_serving_mode{instance, job, serving_mode="standalone"} = 1
+#
+# Scheduler gauges carry one series per tp_rank (and pp_rank, pid): max by collapses them.
+#
+# On Kubernetes with the Prometheus Operator, ship this group as a PrometheusRule.
+# Tested by prometheus/tests/serving_mode_test.yml:  promtool test rules <that file>
+groups:
+  - name: serving_mode
+    interval: 5s
+    rules:
+      - record: dynamo:namespace_has_prefill
+        expr: >
+          max by (dynamo_namespace) (vllm:num_requests_running{dynamo_component="prefill"}) * 0 + 1
+
+      - record: vllm:engine_serving_mode
+        expr: >
+          label_replace(
+            max by (instance, job, dynamo_namespace) (vllm:num_requests_running{dynamo_component!=""}) * 0 + 1
+              and on(dynamo_namespace) dynamo:namespace_has_prefill,
+            "serving_mode", "disaggregated", "instance", ".*")
+          or label_replace(
+            max by (instance, job, dynamo_namespace) (vllm:num_requests_running{dynamo_component!=""}) * 0 + 1
+              unless on(dynamo_namespace) dynamo:namespace_has_prefill,
+            "serving_mode", "aggregated", "instance", ".*")
+          or label_replace(
+            max by (instance, job) (vllm:num_requests_running{dynamo_component="", dyn_role=~"prefill|decode"}) * 0 + 1,
+            "serving_mode", "disaggregated", "instance", ".*")
+          or label_replace(
+            max by (instance, job) (vllm:num_requests_running{dynamo_component="", dyn_role!~"prefill|decode"}) * 0 + 1,
+            "serving_mode", "standalone", "instance", ".*")
+
+      - record: sglang:engine_serving_mode
+        expr: >
+          label_replace(
+            max by (instance, job) (sglang:num_running_reqs) * 0 + 1,
+            "serving_mode", "standalone", "instance", ".*")

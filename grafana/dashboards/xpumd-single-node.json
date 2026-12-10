@@ -31,7 +31,7 @@
       "url": "/d/xpumd-quickview",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "GPU + vLLM quickview"
     },
     {
@@ -39,7 +39,7 @@
       "url": "/d/system-resources",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "CPU, RAM, disk, network metrics"
     },
     {
@@ -47,8 +47,24 @@
       "url": "/d/vllm-inference",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "vLLM latency, throughput, queue"
+    },
+    {
+      "title": "SGLang Inference",
+      "url": "/d/sglang-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "SGLang engines on this host (standalone)"
+    },
+    {
+      "title": "Dynamo Orchestration",
+      "url": "/d/dynamo-orchestration",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "Dynamo prefill/decode orchestration (Phase 2)"
     }
   ],
   "panels": [
@@ -64,7 +80,8 @@
       }
     },
     {
-      "title": "GPU Utilization",
+      "title": "Compute engine busy",
+      "description": "Share of time each card's COMPUTE engines had work (xpumd compute-all engine group, clamped to 100% against rare corrupt samples). Busy time, not arithmetic throughput: a memory-bound vLLM decode keeps it near 100%. This is the per-card compute number; 'GPU Utilization (all engines)' is xpumd's all-engines counter, which reads far lower on Arc Pro B70.",
       "type": "gauge",
       "datasource": {
         "type": "prometheus",
@@ -72,8 +89,74 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 8,
+        "w": 6,
         "x": 0,
+        "y": 1
+      },
+      "id": 310,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "yellow",
+                "value": 85
+              },
+              {
+                "color": "red",
+                "value": 95
+              }
+            ]
+          },
+          "max": 100
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (node, pci_bdf) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task=\"compute-all\"}, 1)) * on(node, pci_bdf) group_left(hw_name) (max by (node, pci_bdf, hw_name) (gpu:utilization{hw_name=~\"gpu-[0-7]\"}) * 0 + 1) * 100",
+          "legendFormat": "{{hw_name}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=310&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "title": "GPU Utilization (all engines)",
+      "description": "xpumd's all-engines counter (gpu:utilization). On Arc Pro B70 it reads far lower than the compute engines, e.g. 17% on a decode card whose compute engines are ~100% busy. Use 'Compute engine busy' for compute load.",
+      "type": "gauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
         "y": 1
       },
       "id": 300,
@@ -119,7 +202,14 @@
         },
         "showThresholdLabels": false,
         "showThresholdMarkers": true
-      }
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=300&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "VRAM Utilization",
@@ -130,8 +220,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 12,
         "y": 1
       },
       "id": 301,
@@ -180,7 +270,14 @@
         "text": {
           "valueSize": 12
         }
-      }
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=301&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Mem Bandwidth",
@@ -191,8 +288,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 18,
         "y": 1
       },
       "id": 302,
@@ -238,10 +335,17 @@
         },
         "showThresholdLabels": false,
         "showThresholdMarkers": true
-      }
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=302&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
-      "title": "GPU Temp (\u00b0C)",
+      "title": "GPU Temp (°C)",
       "type": "gauge",
       "datasource": {
         "type": "prometheus",
@@ -296,7 +400,14 @@
         },
         "showThresholdLabels": false,
         "showThresholdMarkers": true
-      }
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=310&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Power (W)",
@@ -332,8 +443,7 @@
                 "value": 200
               }
             ]
-          },
-          "max": 250
+          }
         }
       },
       "targets": [
@@ -342,6 +452,16 @@
           "legendFormat": "{{hw_name}}",
           "refId": "A",
           "instant": true
+        },
+        {
+          "refId": "LIMIT",
+          "expr": "max(node_hwmon_power_cap_watt * on (chip) group_left () node_hwmon_chip_names{chip_name=\"xe\"})",
+          "instant": true,
+          "legendFormat": "power cap (xe hwmon)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
       ],
       "options": {
@@ -354,7 +474,29 @@
         },
         "showThresholdLabels": false,
         "showThresholdMarkers": true
-      }
+      },
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "LIMIT",
+            "mappings": [
+              {
+                "fieldName": "power cap (xe hwmon)",
+                "handlerKey": "max"
+              }
+            ]
+          }
+        }
+      ],
+      "description": "\n\nThe gauge's maximum is this host's power cap (xe hwmon), read from the metrics, not a fixed number.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=311&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Frequency (GHz)",
@@ -390,8 +532,7 @@
                 "value": 80
               }
             ]
-          },
-          "max": 3
+          }
         }
       },
       "targets": [
@@ -400,6 +541,16 @@
           "legendFormat": "{{hw_name}}",
           "refId": "A",
           "instant": true
+        },
+        {
+          "refId": "LIMIT",
+          "expr": "max(hw_frequency_limit_hertz{hw_frequency_domain=\"gpu\",hw_limit_type=\"max\"}) / 1e9",
+          "instant": true,
+          "legendFormat": "max frequency (xpumd)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
         }
       ],
       "options": {
@@ -412,10 +563,32 @@
         },
         "showThresholdLabels": false,
         "showThresholdMarkers": true
-      }
+      },
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "LIMIT",
+            "mappings": [
+              {
+                "fieldName": "max frequency (xpumd)",
+                "handlerKey": "max"
+              }
+            ]
+          }
+        }
+      ],
+      "description": "\n\nThe gauge's maximum is this host's max frequency (xpumd), read from the metrics, not a fixed number.",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=312&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
-      "title": "GPU Utilization",
+      "title": "GPU Utilization — all engines vs compute engines",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -444,8 +617,21 @@
       "targets": [
         {
           "expr": "gpu:utilization{hw_name=~\"gpu-[0-7]\"} * 100",
-          "legendFormat": "{{hw_name}}",
+          "legendFormat": "{{hw_name}} all engines",
           "refId": "A"
+        },
+        {
+          "expr": "max by (node, pci_bdf) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task=\"compute-all\"}, 1)) * on(node, pci_bdf) group_left(hw_name) (max by (node, pci_bdf, hw_name) (gpu:utilization{hw_name=~\"gpu-[0-7]\"}) * 0 + 1) * 100",
+          "legendFormat": "{{hw_name}} compute engines",
+          "refId": "B"
+        }
+      ],
+      "id": 313,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=313&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -479,6 +665,14 @@
           "expr": "gpu:temperature_gpu{hw_name=~\"gpu-[0-7]\"}",
           "legendFormat": "{{hw_name}}",
           "refId": "A"
+        }
+      ],
+      "id": 314,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=314&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -515,6 +709,14 @@
           "legendFormat": "{{hw_name}}",
           "refId": "A"
         }
+      ],
+      "id": 315,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=315&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -547,6 +749,14 @@
           "expr": "gpu:frequency_hz{hw_name=~\"gpu-[0-7]\"} / 1e9",
           "legendFormat": "{{hw_name}}",
           "refId": "A"
+        }
+      ],
+      "id": 316,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=316&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -581,6 +791,14 @@
           "legendFormat": "{{hw_name}}",
           "refId": "A"
         }
+      ],
+      "id": 317,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=317&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -613,6 +831,14 @@
           "expr": "gpu:memory_utilization{hw_name=~\"gpu-[0-7]\"} * 100",
           "legendFormat": "{{hw_name}}",
           "refId": "A"
+        }
+      ],
+      "id": 318,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=318&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -647,6 +873,14 @@
           "legendFormat": "{{hw_name}}",
           "refId": "A"
         }
+      ],
+      "id": 319,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=319&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -679,6 +913,14 @@
           "expr": "gpu:temperature_memory{hw_name=~\"gpu-[0-7]\"}",
           "legendFormat": "{{hw_name}}",
           "refId": "A"
+        }
+      ],
+      "id": 320,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=320&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -740,14 +982,21 @@
             "uid": "prometheus"
           },
           "exemplar": true,
-          "expr": "avg by (hw_gpu_task) (hw_gpu_utilization_ratio{hw_gpu_task=~\"all|compute-all|copy-all|media-all|render-all\"} * on(pci_bdf) group_left max by (pci_bdf) (hw_gpu_info{hw_gpu_type=\"discrete\"})) * 100",
+          "expr": "avg by (hw_gpu_task) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task=~\"all|compute-all|copy-all|media-all|render-all\"}, 1) * on(pci_bdf) group_left max by (pci_bdf) (hw_gpu_info{hw_gpu_type=\"discrete\"})) * 100",
           "interval": "",
           "legendFormat": "{{hw_gpu_task}}",
           "refId": "A"
         }
       ],
       "title": "Engine Group Utilization (avg all cards)",
-      "type": "timeseries"
+      "type": "timeseries",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=20&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "datasource": {
@@ -797,14 +1046,21 @@
             "uid": "prometheus"
           },
           "exemplar": true,
-          "expr": "avg by (pci_bdf, hw_gpu_task) (hw_gpu_utilization_ratio{hw_gpu_task=~\"compute-all|copy-all|media-all|render-all\"}) * on(pci_bdf) group_left(hw_name) max by (pci_bdf, hw_name) (gpu:utilization{hw_name=~\"gpu-[0-7]\"}) * 100",
+          "expr": "max by (node, pci_bdf, hw_gpu_task) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task=~\"compute-all|copy-all|media-all|render-all\"}, 1)) * on(node, pci_bdf) group_left(hw_name) (max by (node, pci_bdf, hw_name) (gpu:utilization{hw_name=~\"gpu-[0-7]\"}) * 0 + 1) * 100",
           "interval": "",
           "legendFormat": "{{hw_name}} {{hw_gpu_task}}",
           "refId": "A"
         }
       ],
       "title": "Per Engine Utilization",
-      "type": "timeseries"
+      "type": "timeseries",
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/xpumd-single-node?viewPanel=33&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     }
   ],
   "preload": false,
@@ -855,7 +1111,7 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "Intel XPU Manager v2 \u2014 Single Node",
+  "title": "Intel XPU Manager v2 — Single Node",
   "uid": "xpumd-single-node",
   "version": 1
 }

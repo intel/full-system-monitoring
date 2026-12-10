@@ -1,5 +1,12 @@
 # Recording rules — GPU metrics with 0-indexed card labels
 # Maps pci_bdf to gpu-0 through gpu-7 (auto-discovered order from xpumd)
+#
+# A card is identified by (node, pci_bdf), never pci_bdf alone: on a multi-node
+# Kubernetes cluster every node has its own 0000:18:00.0, and grouping by pci_bdf alone
+# would average different machines' cards into one series. `node` is set on the xpumd and
+# node-exporter targets by the k8s scrape jobs (see docs/PHASE2-DESIGN.md). On a single
+# Docker host no target carries it, every side of every join has node="", and these
+# rules produce exactly what they did before.
 groups:
   - name: gpu_card_map
     interval: 5s
@@ -28,9 +35,50 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            avg by (pci_bdf) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task="all"}, 1))
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            avg by (node, pci_bdf) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task="all"}, 1))
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
+            "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
+            "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
+            "hw_name", "gpu-3", "hw_name", "^gpu-4$"),
+            "hw_name", "gpu-4", "hw_name", "^gpu-5$"),
+            "hw_name", "gpu-5", "hw_name", "^gpu-6$"),
+            "hw_name", "gpu-6", "hw_name", "^gpu-7$"),
+            "hw_name", "gpu-7", "hw_name", "^gpu-8$")
+
+      - record: gpu:compute_utilization
+        # Share of time the card's COMPUTE engines had work, 0-1. gpu:utilization above is xpumd's
+        # "all engines" counter, which reads far lower on Arc Pro B70 (17% on a decode card whose
+        # compute engines are ~100% busy), so per-card compute panels must use this one.
+        # Busy time, not arithmetic throughput: a memory-bound decode keeps it near 1.
+        # Clamped to 1: xpumd emits rare corrupt samples (~1e11) that would wreck any average.
+        expr: >
+          label_replace(label_replace(label_replace(label_replace(
+          label_replace(label_replace(label_replace(label_replace(
+            avg by (node, pci_bdf) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task="compute-all"}, 1))
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
+            "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
+            "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
+            "hw_name", "gpu-3", "hw_name", "^gpu-4$"),
+            "hw_name", "gpu-4", "hw_name", "^gpu-5$"),
+            "hw_name", "gpu-5", "hw_name", "^gpu-6$"),
+            "hw_name", "gpu-6", "hw_name", "^gpu-7$"),
+            "hw_name", "gpu-7", "hw_name", "^gpu-8$")
+
+      - record: gpu:copy_utilization
+        # Share of time the card's COPY engines (DMA) had work, 0-1. Measured on B70 P/D runs it
+        # tracks decode token generation (~55-60% at ~180-270 output tokens/s, 21% at 18/s), NOT
+        # the KV transfer volume (it was lowest when NIXL moved the most, ~32 MB/s). So it is not
+        # a KV-transfer meter; the per-step copies of vLLM's decode loop are the likely source.
+        expr: >
+          label_replace(label_replace(label_replace(label_replace(
+          label_replace(label_replace(label_replace(label_replace(
+            avg by (node, pci_bdf) (clamp_max(hw_gpu_utilization_ratio{hw_gpu_task="copy-all"}, 1))
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -44,19 +92,19 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            (max by (pci_bdf) (hw_temperature_celsius{hw_sensor_location="gpu", statistic="max"})
-            or on(pci_bdf)
+            (max by (node, pci_bdf) (hw_temperature_celsius{hw_sensor_location="gpu", statistic="max"})
+            or on(node, pci_bdf)
             label_replace(
-              max by (chip) (
+              max by (node, chip) (
                 node_hwmon_temp_celsius
-                * on(chip, sensor) group_left(label)
+                * on(node, chip, sensor) group_left(label)
                 node_hwmon_sensor_label{label="pkg"}
               ),
               "pci_bdf", "$1:$2:$3.$4", "chip",
               ".*_([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})_([0-9])"
             ))
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -70,19 +118,19 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            (max by (pci_bdf) (hw_temperature_celsius{hw_sensor_location="memory", statistic="max"})
-            or on(pci_bdf)
+            (max by (node, pci_bdf) (hw_temperature_celsius{hw_sensor_location="memory", statistic="max"})
+            or on(node, pci_bdf)
             label_replace(
-              max by (chip) (
+              max by (node, chip) (
                 node_hwmon_temp_celsius
-                * on(chip, sensor) group_left(label)
+                * on(node, chip, sensor) group_left(label)
                 node_hwmon_sensor_label{label="vram"}
               ),
               "pci_bdf", "$1:$2:$3.$4", "chip",
               ".*_([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})_([0-9])"
             ))
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -96,9 +144,9 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            max by (pci_bdf) (hw_memory_usage_bytes)
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            max by (node, pci_bdf) (hw_memory_usage_bytes)
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -113,9 +161,9 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            max by (pci_bdf) (clamp_max(hw_memory_usage_bytes / hw_memory_size_bytes, 1))
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            max by (node, pci_bdf) (clamp_max(hw_memory_usage_bytes / hw_memory_size_bytes, 1))
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -130,9 +178,9 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            max by (pci_bdf) (clamp_max(hw_memory_bandwidth_utilization_ratio, 1))
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            max by (node, pci_bdf) (clamp_max(hw_memory_bandwidth_utilization_ratio, 1))
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -146,9 +194,9 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            max by (pci_bdf) (hw_frequency_hertz{hw_frequency_domain="gpu", aggregation="avg"})
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            max by (node, pci_bdf) (hw_frequency_hertz{hw_frequency_domain="gpu", aggregation="avg"})
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),
@@ -166,9 +214,9 @@ groups:
         expr: >
           label_replace(label_replace(label_replace(label_replace(
           label_replace(label_replace(label_replace(label_replace(
-            max by (pci_bdf) (hw_power_watts{hw_sensor_location="card"} < 700)
-            * on(pci_bdf) group_left(hw_name, hw_model)
-            max by (pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
+            max by (node, pci_bdf) (hw_power_watts{hw_sensor_location="card"} < 700)
+            * on(node, pci_bdf) group_left(hw_name, hw_model)
+            max by (node, pci_bdf, hw_name, hw_model) (hw_gpu_info{hw_gpu_type="discrete"}),
             "hw_name", "gpu-0", "hw_name", "^gpu-1$"),
             "hw_name", "gpu-1", "hw_name", "^gpu-2$"),
             "hw_name", "gpu-2", "hw_name", "^gpu-3$"),

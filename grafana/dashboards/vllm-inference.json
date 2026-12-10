@@ -1,6 +1,6 @@
 {
   "uid": "vllm-inference",
-  "title": "vLLM Inference \u2014 Single Node",
+  "title": "vLLM Inference — Single Node",
   "tags": [
     "vllm",
     "inference"
@@ -29,13 +29,13 @@
       }
     },
     {
-      "title": "Models \u2192 Port (live)",
+      "title": "Models → Port",
       "type": "table",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Which model is served on which vLLM port. Derived live from vLLM metrics.",
+      "description": "Every vLLM engine that ran in the selected time range, not only the ones running now: a standalone engine stays listed after a switch to P/D, and the other way round. Last seen reads \"now\" for a running engine. Serving mode is the engine's latest tag in the range.",
       "gridPos": {
         "h": 5,
         "w": 24,
@@ -44,7 +44,7 @@
       },
       "targets": [
         {
-          "expr": "vllm:num_requests_running",
+          "expr": "(1000 * max by (instance, job, pod, node, model_name, dyn_role) (max_over_time(timestamp(vllm:num_requests_running)[$__range:15s])) * on(instance, job) group_left(serving_mode) (0 * topk by (instance, job) (1, max by (instance, job, serving_mode) (max_over_time(timestamp(vllm:engine_serving_mode)[$__range:15s]))) + 1)) or (1000 * max by (instance, job, pod, node, model_name, dyn_role) (max_over_time(timestamp(vllm:num_requests_running)[$__range:15s])) unless on(instance, job) (0 * topk by (instance, job) (1, max by (instance, job, serving_mode) (max_over_time(timestamp(vllm:engine_serving_mode)[$__range:15s]))) + 1))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -57,18 +57,37 @@
           "options": {
             "excludeByName": {
               "Time": true,
-              "Value": true,
               "__name__": true,
               "job": true,
-              "engine": true
+              "engine": true,
+              "discovery": true,
+              "dyn_card": true,
+              "dyn_stack": true,
+              "dynamo_component": true,
+              "dynamo_endpoint": true,
+              "dynamo_namespace": true,
+              "model": true,
+              "namespace": true,
+              "worker_id": true,
+              "dp_rank": true
             },
             "renameByName": {
               "model_name": "Model",
-              "instance": "Endpoint (host:port)"
+              "instance": "Endpoint (host:port)",
+              "serving_mode": "Serving mode",
+              "dyn_role": "Role",
+              "pod": "Pod",
+              "node": "Node",
+              "Value": "Last seen"
             },
             "indexByName": {
               "model_name": 0,
-              "instance": 1
+              "instance": 1,
+              "serving_mode": 2,
+              "dyn_role": 3,
+              "pod": 4,
+              "node": 5,
+              "Value": 6
             }
           }
         }
@@ -80,12 +99,39 @@
             "filterable": true
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
-        "cellHeight": "sm"
-      }
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Last seen",
+            "desc": true
+          }
+        ]
+      },
+      "id": 1,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=1&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Requests Running",
@@ -102,8 +148,8 @@
       },
       "targets": [
         {
-          "expr": "vllm:num_requests_running",
-          "legendFormat": "{{instance}}",
+          "expr": "((vllm:num_requests_running) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((vllm:num_requests_running) unless on(instance, job) vllm:engine_serving_mode)",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
         }
       ],
@@ -116,7 +162,15 @@
             "fillOpacity": 20
           }
         }
-      }
+      },
+      "id": 2,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=2&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Requests Waiting (Queue)",
@@ -133,8 +187,8 @@
       },
       "targets": [
         {
-          "expr": "vllm:num_requests_waiting",
-          "legendFormat": "{{instance}}",
+          "expr": "((vllm:num_requests_waiting) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((vllm:num_requests_waiting) unless on(instance, job) vllm:engine_serving_mode)",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
         }
       ],
@@ -147,7 +201,15 @@
             "fillOpacity": 20
           }
         }
-      }
+      },
+      "id": 3,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=3&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "KV Cache Usage %",
@@ -164,8 +226,8 @@
       },
       "targets": [
         {
-          "expr": "vllm:kv_cache_usage_perc",
-          "legendFormat": "{{instance}}",
+          "expr": "((vllm:kv_cache_usage_perc) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((vllm:kv_cache_usage_perc) unless on(instance, job) vllm:engine_serving_mode)",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
         }
       ],
@@ -180,7 +242,15 @@
           "unit": "percentunit",
           "max": 1
         }
-      }
+      },
+      "id": 4,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=4&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Tokens/sec (Generation)",
@@ -197,8 +267,8 @@
       },
       "targets": [
         {
-          "expr": "rate(vllm:generation_tokens_total[1m])",
-          "legendFormat": "{{instance}}",
+          "expr": "((rate(vllm:generation_tokens_total[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:generation_tokens_total[1m])) unless on(instance, job) vllm:engine_serving_mode)",
+          "legendFormat": "{{instance}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
         }
       ],
@@ -212,7 +282,15 @@
           },
           "unit": "tok/s"
         }
-      }
+      },
+      "id": 5,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=5&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
     },
     {
       "title": "Tokens per Request (avg)",
@@ -240,14 +318,22 @@
       },
       "targets": [
         {
-          "expr": "rate(vllm:request_generation_tokens_sum[1m]) / rate(vllm:request_generation_tokens_count[1m])",
-          "legendFormat": "{{model_name}} (output)",
+          "expr": "((rate(vllm:request_generation_tokens_sum[1m]) / rate(vllm:request_generation_tokens_count[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:request_generation_tokens_sum[1m]) / rate(vllm:request_generation_tokens_count[1m])) unless on(instance, job) vllm:engine_serving_mode)",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}} (output)",
           "refId": "A"
         },
         {
-          "expr": "rate(vllm:request_prompt_tokens_sum[1m]) / rate(vllm:request_prompt_tokens_count[1m])",
-          "legendFormat": "{{model_name}} (input)",
+          "expr": "((rate(vllm:request_prompt_tokens_sum[1m]) / rate(vllm:request_prompt_tokens_count[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:request_prompt_tokens_sum[1m]) / rate(vllm:request_prompt_tokens_count[1m])) unless on(instance, job) vllm:engine_serving_mode)",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}} (input)",
           "refId": "B"
+        }
+      ],
+      "id": 6,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=6&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -288,9 +374,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum(rate(vllm:time_to_first_token_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:time_to_first_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:time_to_first_token_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 7,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=7&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -320,9 +414,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(vllm:time_to_first_token_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:time_to_first_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:time_to_first_token_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 8,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=8&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -352,9 +454,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum(rate(vllm:time_to_first_token_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.99, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:time_to_first_token_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:time_to_first_token_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 9,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=9&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -395,9 +505,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum(rate(vllm:e2e_request_latency_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:e2e_request_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:e2e_request_latency_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 10,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=10&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -427,9 +545,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(vllm:e2e_request_latency_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:e2e_request_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:e2e_request_latency_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 11,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=11&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -459,9 +585,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum(rate(vllm:e2e_request_latency_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.99, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:e2e_request_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:e2e_request_latency_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 12,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=12&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -502,9 +636,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum(rate(vllm:inter_token_latency_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.5, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:inter_token_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:inter_token_latency_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 13,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=13&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -534,9 +676,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(vllm:inter_token_latency_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.95, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:inter_token_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:inter_token_latency_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 14,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=14&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -566,9 +716,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum(rate(vllm:inter_token_latency_seconds_bucket[1m])) by (le, model_name))",
-          "legendFormat": "{{model_name}}",
+          "expr": "histogram_quantile(0.99, sum by (le, model_name, serving_mode, dyn_role) (((rate(vllm:inter_token_latency_seconds_bucket[1m])) * on(instance, job) group_left(serving_mode) vllm:engine_serving_mode) or ((rate(vllm:inter_token_latency_seconds_bucket[1m])) unless on(instance, job) vllm:engine_serving_mode)))",
+          "legendFormat": "{{model_name}} · {{serving_mode}} {{dyn_role}}",
           "refId": "A"
+        }
+      ],
+      "id": 15,
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/vllm-inference?viewPanel=15&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     }
@@ -579,7 +737,7 @@
       "url": "/d/xpumd-quickview",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "GPU + vLLM quickview"
     },
     {
@@ -587,7 +745,7 @@
       "url": "/d/xpumd-single-node",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "GPU metrics"
     },
     {
@@ -595,8 +753,25 @@
       "url": "/d/system-resources",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "CPU/RAM/Disk"
+    },
+    {
+      "title": "Dynamo Orchestration",
+      "url": "/d/dynamo-orchestration",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "Dynamo prefill/decode orchestration (Phase 2)"
+    },
+    {
+      "title": "SGLang Inference",
+      "url": "/d/sglang-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "SGLang engines on this host (standalone)"
     }
-  ]
+  ],
+  "description": "Every engine is tagged with its serving mode — standalone, aggregated or disaggregated — so P/D prefill and decode engines never merge with each other or with plain vLLM."
 }

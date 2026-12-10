@@ -1,0 +1,156 @@
+# Standalone vLLM on Kubernetes: plain `vllm serve`, one engine doing prefill and decode for every
+# request, on one Intel GPU. The Phase 1 "standard mode", on the same cluster as the Dynamo P/D
+# deployment (k8s/dynamo/disagg.yaml).
+#
+#   kubectl apply -f k8s/vllm/standalone.yaml
+#   kubectl -n vllm get pods -o wide
+#   curl http://$(kubectl -n vllm get svc vllm-standalone -o jsonpath='{.spec.clusterIP}'):8000/v1/models
+#
+# Monitoring needs no addresses. The pod opts in with monitoring.intel.com/scrape: vllm, and the
+# vllm-k8s job (prometheus/prometheus.yml, or k8s/monitoring/podmonitor-vllm.yaml in-cluster)
+# finds it through the Kubernetes API, on its port named "http". It shows on vLLM Inference and
+# Quickview, tagged "standalone" and named by its pod. Its card shows on XPU Manager, as every
+# card does. See docs/PHASE2-DESIGN.md.
+#
+# The card: DRA picks any free gpu.intel.com device (the ResourceClaimTemplate below), so
+# replicas: 2 means two cards. To pin one by PCI address, add a selector like
+# disagg.yaml's and set the monitoring.intel.com/dyn-card label to match. To share a card
+# another pod already holds (a two-card dev host whose cards the P/D deployment claims), run this
+# in that claim's namespace and replace resourceClaimTemplateName with resourceClaimName: <claim>.
+#
+# The engine settings match the P/D workers', so the two modes can be compared like for like.
+# Image: xpu-dynamo:phase2 (docker/Dockerfile.xpu-dynamo) ships vLLM 0.34.0; any vLLM XPU image
+# works. Import it into containerd as docs/k8s/RUNBOOK.md shows.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vllm
+---
+# vLLM's OpenAI API and /metrics authenticate no one: only this namespace and monitoring (Prometheus)
+# may connect. Clients in another namespace: add it under `from`. Same caveats as disagg.yaml's policy
+# (host-network Prometheus, Flannel does not enforce it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-from-namespace-and-monitoring
+  namespace: vllm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+---
+# Lets the card labeler (k8s/monitoring/card-labeler.yaml) label pods in this namespace with the card
+# DRA gave them. Its rights stop at this namespace; delete this to opt out.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: card-labeler
+  namespace: vllm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: card-labeler
+subjects:
+- kind: ServiceAccount
+  name: card-labeler
+  namespace: monitoring
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: vllm-gpu
+  namespace: vllm
+spec:
+  spec:
+    devices:
+      requests:
+      - name: gpu
+        exactly:
+          deviceClassName: gpu.intel.com
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-standalone
+  namespace: vllm
+spec:
+  replicas: 1
+  # Replace, never surge: a rolling update starts the new pod first, and on a host with no spare card it
+  # waits Pending for the GPU the old pod still holds, while the old pod is kept until the new one is Ready.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: vllm-standalone}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vllm-standalone
+        # Opt in to the vllm-k8s scrape job.
+        monitoring.intel.com/scrape: vllm
+    spec:
+      # Never calls the Kubernetes API, so it gets no service-account token.
+      automountServiceAccountToken: false
+      resourceClaims:
+      - name: gpu
+        resourceClaimTemplateName: vllm-gpu
+      volumes:
+      - name: hf-cache
+        hostPath: {path: /var/lib/hf-cache, type: Directory}      # the model cache on the node; see the RUNBOOK
+      - name: shm
+        emptyDir: {medium: Memory, sizeLimit: 16Gi}
+      containers:
+      - name: main
+        image: xpu-dynamo:phase2
+        imagePullPolicy: Never
+        # Least privilege, as disagg.yaml's workers: the GPU comes from the DRA claim, so no capability is
+        # needed. No seccomp filter: oneCCL needs pidfd_open/pidfd_getfd, which RuntimeDefault blocks, and
+        # the engine then dies at start with "opendir failed: could not open device directory".
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        command: ["vllm", "serve", "Qwen/Qwen3-0.6B"]
+        args:
+        - --port=8000
+        # With HF_HUB_OFFLINE=1 vLLM swaps the model id for its cache path, and its metrics then label the
+        # engine model_name="/root/.cache/huggingface/hub/models--Qwen--…/snapshots/<hash>": that is what
+        # vLLM Inference's Models → Port table would show. Name it explicitly (the Dynamo workers already do).
+        - --served-model-name=Qwen/Qwen3-0.6B
+        - --gpu-memory-utilization=0.15
+        - --enforce-eager
+        - --max-model-len=4096
+        - --max-num-seqs=4
+        env:
+        - {name: HF_HUB_OFFLINE, value: "1"}
+        - {name: VLLM_WORKER_MULTIPROC_METHOD, value: spawn}
+        ports:
+        # The vllm-k8s job scrapes the port named "http".
+        - {name: http, containerPort: 8000}
+        readinessProbe:
+          httpGet: {path: /health, port: http}
+          periodSeconds: 5
+        # Host memory: a worker running this model peaks at ~4.5 GiB (measured on the P/D workers, same image,
+        # model and settings). The limit leaves room for model load and compile, and keeps a runaway engine
+        # from taking the node's memory. No CPU limit: throttling an engine only adds latency.
+        resources:
+          claims: [{name: gpu}]
+          requests: {cpu: "2", memory: 6Gi}
+          limits: {memory: 12Gi}
+        volumeMounts:
+        - {name: hf-cache, mountPath: /root/.cache/huggingface, readOnly: true}   # HF_HUB_OFFLINE=1
+        - {name: shm, mountPath: /dev/shm}
+---
+# For clients only. Prometheus scrapes each pod, never this Service: a Service picks a random
+# replica per scrape.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-standalone
+  namespace: vllm
+spec:
+  selector: {app.kubernetes.io/name: vllm-standalone}
+  ports:
+  - {name: http, port: 8000, targetPort: http}

@@ -1,0 +1,1433 @@
+{
+  "uid": "dynamo-latency",
+  "title": "Dynamo P/D — Latency & queueing",
+  "description": "The dashboard you open when the Overview's SLO dial went amber. Every panel here is a time series, deliberately: attribution is a question about shape and proportion over a window, which is the one thing a gauge cannot show.\n\nTwo open rows: what the client saw (TTFT, time per token, end to end), and what happened inside the engines (queue time and latency per role). The attribution by stage, the three queues and the workload are kept in collapsed Details rows below, one click away.\n\nTHE THREE QUEUES, since they are constantly confused: `route` (frontend has the request, no worker chosen yet) → work-handler permit wait (worker accepted it, its concurrency limit is not free) → engine queue time (worker's own scheduler, before the stage begins). Three queues, three different fixes.",
+  "tags": [
+    "dynamo",
+    "inference",
+    "phase2",
+    "prefill-decode",
+    "latency"
+  ],
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "id": null,
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "DS",
+        "label": "Metrics",
+        "type": "datasource",
+        "query": "prometheus",
+        "regex": "",
+        "options": [],
+        "refresh": 1,
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        }
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS}"
+        },
+        "query": {
+          "query": "label_values(dynamo_frontend_requests_total, model)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(dynamo_frontend_requests_total, model)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "sort": 1,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ],
+          "selected": true
+        }
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Dynamo views",
+      "type": "dashboards",
+      "tags": [
+        "dynamo"
+      ],
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": true,
+      "tooltip": "Overview · Latency · Disaggregation · Internals"
+    },
+    {
+      "title": "Quickview",
+      "url": "/d/xpumd-quickview",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "GPU + vLLM + CPU on one screen"
+    },
+    {
+      "title": "GPU hardware",
+      "url": "/d/xpumd-single-node",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "All eight cards — utilisation, VRAM, power, frequency, temperature. Phase 1, unchanged"
+    },
+    {
+      "title": "Host CPU / RAM",
+      "url": "/d/system-resources",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "CPU cores, RAM, disk I/O, network — Phase 1, unchanged"
+    },
+    {
+      "title": "vLLM engine",
+      "url": "/d/vllm-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "keepTime": true,
+      "tooltip": "Unsplit engine vllm:* metrics — Phase 1, unchanged"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Client latency — TTFT, time per token, end to end (avg · p50 · p90 · p99)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "TTFT — avg / p50 / p90 / p99",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(dynamo_frontend_time_to_first_token_seconds_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_time_to_first_token_seconds_count{model=~\"$model\"}[$__rate_interval])) > 0) * 1000.0",
+          "legendFormat": "avg"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p90"
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Time to first token. Includes queue wait, prefill compute and — in disaggregated mode — the NIXL KV transfer from prefill to decode.\n\nThe Overview shows p95 only. Come here when the question is whether the tail moved or the whole distribution did: p50 flat with p99 climbing is contention, everything climbing together is saturation.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-latency?viewPanel=2&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Inter-token latency — avg / p50 / p90 / p99",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(dynamo_frontend_inter_token_latency_seconds_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_inter_token_latency_seconds_count{model=~\"$model\"}[$__rate_interval])) > 0) * 1000.0",
+          "legendFormat": "avg"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(dynamo_frontend_inter_token_latency_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_frontend_inter_token_latency_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p90"
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_frontend_inter_token_latency_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "The decode-side experience, token by token. A rising p99 with a flat p50 is the signature of preemption — check Preemptions below.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-latency?viewPanel=3&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "End-to-end request duration — avg / p50 / p90 / p99",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(dynamo_frontend_request_duration_seconds_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_request_duration_seconds_count{model=~\"$model\"}[$__rate_interval])) > 0) * 1000.0",
+          "legendFormat": "avg"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(dynamo_frontend_request_duration_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_frontend_request_duration_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p90"
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_frontend_request_duration_seconds_bucket{model=~\"$model\"}[$__rate_interval]))) * 1000.0",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Judge this against OSL rather than a constant: E2E ≈ TTFT + OSL × TPOT, so a longer E2E with flat TTFT and TPOT just means longer answers.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-latency?viewPanel=4&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "row",
+      "title": "Inside the vLLM engines — queue time and latency per role",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "panels": []
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Routing cost — client TTFT vs vLLM engine TTFT",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_frontend_time_to_first_token_seconds_bucket{model=~\"$model\"}[$__rate_interval])))",
+          "legendFormat": "Dynamo TTFT p95 — client"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "engine TTFT p95 — vLLM"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(dynamo_router_overhead_total_ms_sum[$__rate_interval])) / (sum(rate(dynamo_router_overhead_total_ms_count[$__rate_interval])) > 0)",
+          "legendFormat": "router decision avg — kv mode only"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "The gap between the top two series is everything Dynamo adds around the engine: routing, admission queueing and — in disaggregated mode — the KV transfer. The attribution panel at the top of this dashboard says which stage that gap went to; this panel only says how big it is.\n\nThe router-decision series exists only under --router-mode kv (dynamo_router_overhead_* is not registered otherwise), so an empty series there is correct on a round-robin frontend.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-latency?viewPanel=6&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "vLLM engine latency p95 — TTFT · TPOT · ITL · E2E, per role",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.95, sum by (dynamo_component, dyn_role, worker_id, le) ((rate(vllm:time_to_first_token_seconds_bucket[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})))",
+          "legendFormat": "TTFT · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.95, sum by (dynamo_component, dyn_role, worker_id, le) ((rate(vllm:request_time_per_output_token_seconds_bucket[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})))",
+          "legendFormat": "TPOT · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        },
+        {
+          "refId": "C",
+          "expr": "1000 * histogram_quantile(0.95, sum by (dynamo_component, dyn_role, worker_id, le) ((rate(vllm:inter_token_latency_seconds_bucket[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})))",
+          "legendFormat": "ITL · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        },
+        {
+          "refId": "D",
+          "expr": "1000 * histogram_quantile(0.95, sum by (dynamo_component, dyn_role, worker_id, le) ((rate(vllm:e2e_request_latency_seconds_bucket[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})))",
+          "legendFormat": "E2E · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "The same latencies as the SLO dials, but measured INSIDE each engine and split by role, so the difference from the client-observed numbers is Dynamo's own overhead.\n\nThe role comes from dynamo_component (worker system port) or dyn_role (labelled engine target); whichever your deployment sets is what shows in the legend. Lines are grouped by worker_id, never instance, so a worker scraped twice still draws once; where a target carries both labels the legend shows both (\"backend decode\").",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 10
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-latency?viewPanel=7&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Queue time inside the vLLM engine, per role",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.95, sum by (dynamo_component, dyn_role, worker_id, le) ((rate(vllm:request_queue_time_seconds_bucket[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})))",
+          "legendFormat": "p95 · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * sum by (dynamo_component, dyn_role, worker_id)((rate(vllm:request_queue_time_seconds_sum[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})) / (sum by (dynamo_component, dyn_role, worker_id)((rate(vllm:request_queue_time_seconds_count[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})) > 0)",
+          "legendFormat": "avg · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "unit": "ms",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Time a request spent waiting in the engine's scheduler before its stage began — the INNERMOST of the three queues. Distinct from Dynamo's route stage (no worker chosen yet) and from the work-handler permit wait (worker accepted it, concurrency limit not yet free).",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 10
+      },
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/dynamo-latency?viewPanel=8&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "Details · where the time went: TTFT by stage, stage durations, frontend hops",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "panels": [
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "TTFT p95 — attributed by stage  ★",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "prefill compute — engine"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:nixl_xfer_time_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "KV transfer — NIXL"
+            },
+            {
+              "refId": "C",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:request_queue_time_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "queue wait — engine"
+            },
+            {
+              "refId": "D",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(dynamo_work_handler_permit_wait_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "worker admission wait"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The ★ panel: TTFT split into prefill compute, the KV hop over PCIe, and the two waits before either of them starts. This is how an SLO miss gets attributed to a stage instead of merely reported.\n\nHONEST CAVEAT: p95s are not additive, so the stack height is not the TTFT p95 on the Overview dial — it is an attribution, not an identity. Compare shapes and relative size; use the dial for the number. Stacking avg instead would add up, but would hide exactly the tail the SLO is about.\n\nFour series, stacked — deliberately at the limit where stacked segments stay tellable apart. The KV-transfer series is only present in disaggregated mode with a NIXL connector configured.",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=10&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "Stage duration — prefill vs decode",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:request_prefill_time_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "prefill p95"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * sum(rate(vllm:request_prefill_time_seconds_sum[$__rate_interval])) / (sum(rate(vllm:request_prefill_time_seconds_count[$__rate_interval])) > 0)",
+              "legendFormat": "prefill avg"
+            },
+            {
+              "refId": "C",
+              "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(vllm:request_decode_time_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "decode p95"
+            },
+            {
+              "refId": "D",
+              "expr": "1000 * sum(rate(vllm:request_decode_time_seconds_sum[$__rate_interval])) / (sum(rate(vllm:request_decode_time_seconds_count[$__rate_interval])) > 0)",
+              "legendFormat": "decode avg"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The engine's own two stage timers, summed over every worker. Prefill scales with ISL, decode with OSL — so the ratio between these two lines is what decides whether disaggregation pays for itself on this workload.\n\nSplit per role further down; here they are deliberately fleet-wide so the two stages can be compared on one axis.",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=11&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Frontend stage duration — Dynamo's own hops",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * histogram_quantile(0.95, sum by (stage, le) (rate(dynamo_frontend_stage_duration_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "p95 — {{stage}}"
+            },
+            {
+              "refId": "B",
+              "expr": "1000 * sum by (stage)(rate(dynamo_frontend_stage_duration_seconds_sum[$__rate_interval])) / (sum by (stage)(rate(dynamo_frontend_stage_duration_seconds_count[$__rate_interval])) > 0)",
+              "legendFormat": "avg — {{stage}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "The two panels to the left measure the ENGINE's stages; this one measures DYNAMO's — preprocess (tokenize/template), route (worker selection) and transport_roundtrip. Together they close the gap between the client's TTFT and the engine's.\n\nRecorded in a live scrape of the B70 test host, but NOT present in the v1.4.1 metric catalogue these dashboards were first built against — so on an older frontend this panel is empty and the `stage_requests` gauges on Internals are the fallback (depth rather than duration).",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 18
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=12&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Details · the three queues and the transport between them",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "panels": [
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "Queued · in-flight (fleet)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(dynamo_frontend_stage_requests{stage=\"route\"})",
+              "legendFormat": "route — waiting for a worker"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(dynamo_frontend_stage_requests{stage=\"dispatch\"})",
+              "legendFormat": "dispatch — assigned, awaiting the backend"
+            },
+            {
+              "refId": "C",
+              "expr": "sum(dynamo_frontend_active_requests{model=~\"$model\"})",
+              "legendFormat": "active at the frontend"
+            },
+            {
+              "refId": "D",
+              "expr": "sum(max by (dyn_proc) (label_replace(label_replace(dynamo_work_handler_queue_depth, \"dyn_proc\", \"$1\", \"instance\", \".*:([0-9]+)\"), \"dyn_proc\", \"$1\", \"pod\", \"(.+)\")))",
+              "legendFormat": "worker admission queue depth"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Fleet-wide queue depth at each hop, in order. `route` means no worker is free — add workers. `dispatch` and the worker admission queue mean the workers you have are slow or capped — raise their limits.\n\nBroken out per worker on the Internals dashboard; shown as a bar gauge on the Overview when you only need to know which one is deepest.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 27
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=14&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "type": "timeseries",
+          "title": "Permit wait — the real scheduling delay  ★",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_work_handler_permit_wait_seconds_sum{}[$__rate_interval])) / (sum(rate(dynamo_work_handler_permit_wait_seconds_count{}[$__rate_interval])) > 0) * 1000.0",
+              "legendFormat": "avg"
+            },
+            {
+              "refId": "B",
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(dynamo_work_handler_permit_wait_seconds_bucket{}[$__rate_interval]))) * 1000.0",
+              "legendFormat": "p50"
+            },
+            {
+              "refId": "C",
+              "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_work_handler_permit_wait_seconds_bucket{}[$__rate_interval]))) * 1000.0",
+              "legendFormat": "p90"
+            },
+            {
+              "refId": "D",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_work_handler_permit_wait_seconds_bucket{}[$__rate_interval]))) * 1000.0",
+              "legendFormat": "p99"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "dynamo_work_handler_permit_wait_seconds — how long a request actually waited to acquire a work-handler permit. This MEASURES the queue delay that a 'TTFT minus prefill compute' subtraction only estimates, and unlike a subtraction it works in aggregated mode and needs no prefill component.\n\nA histogram with no dynamo_component or worker_id label, so this is ONE fleet-wide distribution pooled across every worker's admission queue, not a line per worker. The per-worker queue depth is on the Internals dashboard.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 27
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=15&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 16,
+          "type": "timeseries",
+          "title": "Request plane latency — frontend ⇄ worker over NATS",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_request_plane_queue_seconds_sum{}[$__rate_interval])) / (sum(rate(dynamo_request_plane_queue_seconds_count{}[$__rate_interval])) > 0) * 1000.0",
+              "legendFormat": "queue avg"
+            },
+            {
+              "refId": "B",
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(dynamo_request_plane_queue_seconds_bucket{}[$__rate_interval]))) * 1000.0",
+              "legendFormat": "queue p50"
+            },
+            {
+              "refId": "C",
+              "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_request_plane_queue_seconds_bucket{}[$__rate_interval]))) * 1000.0",
+              "legendFormat": "queue p90"
+            },
+            {
+              "refId": "D",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_request_plane_queue_seconds_bucket{}[$__rate_interval]))) * 1000.0",
+              "legendFormat": "queue p99"
+            },
+            {
+              "refId": "E",
+              "expr": "1000 * sum(rate(dynamo_request_plane_send_seconds_sum[$__rate_interval])) / (sum(rate(dynamo_request_plane_send_seconds_count[$__rate_interval])) > 0)",
+              "legendFormat": "send avg"
+            },
+            {
+              "refId": "F",
+              "expr": "1000 * sum(rate(dynamo_request_plane_roundtrip_ttft_seconds_sum[$__rate_interval])) / (sum(rate(dynamo_request_plane_roundtrip_ttft_seconds_count[$__rate_interval])) > 0)",
+              "legendFormat": "roundtrip TTFT avg"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Cost of moving the request between frontend and worker over NATS, separate from the time the engine spends on it. roundtrip_ttft is the transport-level view of TTFT; the gap between it and the frontend's TTFT is Dynamo's own overhead.\n\nThis is NOT the KV-cache path — NIXL moves KV separately, on the Disaggregation dashboard.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 27
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=16&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "Details · the workload: sequence lengths, outcomes, rejections, preemptions, cached tokens",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "panels": [
+        {
+          "id": 18,
+          "type": "timeseries",
+          "title": "Sequence length — ISL vs OSL",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_frontend_input_sequence_tokens_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_input_sequence_tokens_count{model=~\"$model\"}[$__rate_interval])) > 0)",
+              "legendFormat": "ISL avg"
+            },
+            {
+              "refId": "B",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_frontend_input_sequence_tokens_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "ISL p99"
+            },
+            {
+              "refId": "C",
+              "expr": "sum(rate(dynamo_frontend_output_sequence_tokens_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_output_sequence_tokens_count{model=~\"$model\"}[$__rate_interval])) > 0)",
+              "legendFormat": "OSL avg"
+            },
+            {
+              "refId": "D",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_frontend_output_sequence_tokens_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "OSL p99"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "ISL drives prefill cost, OSL drives decode cost. The ISL:OSL ratio is what decides whether disaggregation will pay off at all — and the first thing to check when latency moved but nothing about the deployment changed.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 35
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=18&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "Request rate by status",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (status, error_type) (rate(dynamo_frontend_requests_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "{{status}} {{error_type}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              },
+              "unit": "reqps",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "error_type values: cancelled, validation, not_found, not_implemented, overload, internal.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 35
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=19&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Rejections, cancellations, migrations",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_frontend_model_rejection_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "rejected 529"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (request_type) (rate(dynamo_frontend_model_cancellation_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "cancelled {{request_type}}"
+            },
+            {
+              "refId": "C",
+              "expr": "sum by (migration_type) (rate(dynamo_frontend_model_migration_total{model=~\"$model\"}[$__rate_interval]))",
+              "legendFormat": "migrated {{migration_type}}"
+            },
+            {
+              "refId": "D",
+              "expr": "sum(dynamo_frontend_disconnected_clients)",
+              "legendFormat": "disconnected clients"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Rejections are the frontend shedding load (HTTP 529) because every worker was busy — the clearest saturation signal. Migrations mean a worker went away mid-request and Dynamo moved it. The Overview counts rejections over the window; this shows when they happened.",
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 35
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=20&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "Preemptions & request outcomes",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (dynamo_component, dyn_role, worker_id) (rate(vllm:num_preemptions_total[$__rate_interval]) unless on(instance, job) vllm:engine_serving_mode{serving_mode=\"standalone\"})",
+              "legendFormat": "preemptions/s · {{dynamo_component}} {{dyn_role}} · {{worker_id}}"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (finished_reason)(max by (worker_id, finished_reason) (rate(vllm:request_success_total[$__rate_interval])))",
+              "legendFormat": "{{finished_reason}}/s"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Preemptions are decode-side KV pressure — the engine evicting a running sequence to admit another. They should stay near zero; a slope means the decode card is over-committed, and it shows up as a rising ITL p99.\n\nfinished_reason splits completions into stop / length / abort / error, which is how you tell 'the SLO looks fine because half the answers were truncated' apart from a genuinely healthy run.",
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 0,
+            "y": 42
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=21&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        },
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "Cached tokens per request (prefix cache reuse)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(dynamo_frontend_cached_tokens_sum{model=~\"$model\"}[$__rate_interval])) / (sum(rate(dynamo_frontend_cached_tokens_count{model=~\"$model\"}[$__rate_interval])) > 0)",
+              "legendFormat": "avg"
+            },
+            {
+              "refId": "B",
+              "expr": "histogram_quantile(0.50, sum by (le) (rate(dynamo_frontend_cached_tokens_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "p50"
+            },
+            {
+              "refId": "C",
+              "expr": "histogram_quantile(0.90, sum by (le) (rate(dynamo_frontend_cached_tokens_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "p90"
+            },
+            {
+              "refId": "D",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(dynamo_frontend_cached_tokens_bucket{model=~\"$model\"}[$__rate_interval])))",
+              "legendFormat": "p99"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "fillOpacity": 20,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Tokens served from the prefix cache per request. Compare against ISL avg to the left — a high ratio means most of the prompt never needed prefill, which is the cheapest possible latency win.\n\nThe engine's cross-instance view of the same question (did decode reuse the prefiller's KV?) is on the Disaggregation dashboard.",
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 12,
+            "y": 42
+          },
+          "links": [
+            {
+              "title": "Open in new tab",
+              "url": "/d/dynamo-latency?viewPanel=22&${__url_time_range}&${__all_variables}",
+              "targetBlank": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

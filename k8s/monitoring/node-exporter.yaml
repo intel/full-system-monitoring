@@ -1,0 +1,76 @@
+# node-exporter on every node: the Kubernetes form of the Docker node-exporter service
+# (docker-compose.yml). Same image, same flags, so System Resources and Quickview read it unchanged.
+#
+#   kubectl apply -f k8s/monitoring/node-exporter.yaml
+#
+# Prometheus finds it with the node-k8s job (prometheus/prometheus-k8s.yml): <InternalIP>:9100 per
+# node, labelled node. Run it OR the Docker node-exporter on a host, never both. A cluster that already
+# runs kube-prometheus-stack has its own node-exporter: skip this file there.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  # Every file in this directory declares the namespace the same way: kubectl apply would otherwise
+  # drop the label xpumd.yaml's adminAccess claim needs. See xpumd.yaml.
+  labels:
+    resource.kubernetes.io/admin-access: "true"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: node-exporter}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: node-exporter}
+    spec:
+      # Never calls the Kubernetes API, so it gets no service-account token.
+      automountServiceAccountToken: false
+      # Host network and PID namespace, as on Docker: without them the network and process
+      # metrics would describe the pod, not the node.
+      hostNetwork: true
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+      - name: node-exporter
+        image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+        args:
+        - --path.procfs=/host/proc
+        - --path.sysfs=/host/sys
+        - --path.rootfs=/rootfs
+        # The node's own address rather than Docker's loopback, so Prometheus can reach it.
+        # Host metrics are reconnaissance material and this endpoint has no authentication:
+        # keep the port closed to anything outside the cluster network.
+        - --web.listen-address=$(NODE_IP):9100
+        - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($|/)
+        env:
+        - name: NODE_IP
+          valueFrom: {fieldRef: {fieldPath: status.hostIP}}
+        ports:
+        - {name: metrics, containerPort: 9100}
+        # No capabilities, read-only everything, as on Docker.
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          runAsGroup: 65534
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        resources:
+          requests: {cpu: 50m, memory: 32Mi}
+          limits: {memory: 256Mi}
+        volumeMounts:
+        - {name: proc, mountPath: /host/proc, readOnly: true}
+        - {name: sys, mountPath: /host/sys, readOnly: true}
+        - {name: root, mountPath: /rootfs, readOnly: true, mountPropagation: HostToContainer}
+      volumes:
+      - {name: proc, hostPath: {path: /proc}}
+      - {name: sys, hostPath: {path: /sys}}
+      - {name: root, hostPath: {path: /}}
+      tolerations:
+      - operator: Exists

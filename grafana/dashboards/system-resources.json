@@ -1,6 +1,6 @@
 {
   "uid": "system-resources",
-  "title": "System Resources \u2014 Single Node",
+  "title": "System Resources — Single Node",
   "tags": [
     "system",
     "node",
@@ -15,7 +15,54 @@
   "id": null,
   "schemaVersion": 39,
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "host_cores",
+        "label": "Host CPU cores",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "refresh": 2,
+        "query": {
+          "query": "query_result(count(node_cpu_seconds_total{mode=\"idle\"}))",
+          "refId": "host_cores-var"
+        },
+        "definition": "query_result(count(node_cpu_seconds_total{mode=\"idle\"}))",
+        "regex": "/^\\{\\} (\\d+) /",
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "current": {},
+        "sort": 0,
+        "skipUrlSync": true
+      },
+      {
+        "name": "host_ram_gib",
+        "label": "Host RAM (GiB)",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "refresh": 2,
+        "query": {
+          "query": "query_result(round(sum(node_memory_MemTotal_bytes) / 2^30))",
+          "refId": "host_ram_gib-var"
+        },
+        "definition": "query_result(round(sum(node_memory_MemTotal_bytes) / 2^30))",
+        "regex": "/^\\{\\} (\\d+) /",
+        "includeAll": false,
+        "multi": false,
+        "options": [],
+        "current": {},
+        "sort": 0,
+        "skipUrlSync": true
+      }
+    ]
   },
   "panels": [
     {
@@ -30,7 +77,7 @@
       }
     },
     {
-      "title": "CPU Usage % (of 192 cores)",
+      "title": "CPU Usage % (of ${host_cores} cores)",
       "type": "gauge",
       "datasource": {
         "type": "prometheus",
@@ -83,6 +130,13 @@
           "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100)",
           "legendFormat": "CPU %",
           "refId": "A"
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=50&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -141,6 +195,13 @@
           "legendFormat": "RAM %",
           "refId": "A"
         }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=51&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -183,10 +244,17 @@
           "legendFormat": "Cores",
           "refId": "A"
         }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=52&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
-      "title": "RAM (Used / 1003 GB)",
+      "title": "RAM (Used / ${host_ram_gib} GiB)",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -241,6 +309,13 @@
           "legendFormat": " ",
           "refId": "A"
         }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=53&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -290,6 +365,13 @@
           "legendFormat": "Cores Used",
           "refId": "B"
         }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=10&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -327,6 +409,13 @@
           "expr": "node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes",
           "legendFormat": "Used",
           "refId": "B"
+        }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=20&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
         }
       ]
     },
@@ -377,6 +466,13 @@
           "legendFormat": "Write {{device}}",
           "refId": "B"
         }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=30&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     },
     {
@@ -415,6 +511,13 @@
           "legendFormat": "Xmit {{device}}",
           "refId": "B"
         }
+      ],
+      "links": [
+        {
+          "title": "Open in new tab",
+          "url": "/d/system-resources?viewPanel=40&${__url_time_range}&${__all_variables}",
+          "targetBlank": true
+        }
       ]
     }
   ],
@@ -424,7 +527,7 @@
       "url": "/d/xpumd-quickview",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "GPU + vLLM quickview"
     },
     {
@@ -432,7 +535,7 @@
       "url": "/d/xpumd-single-node",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "GPU metrics"
     },
     {
@@ -440,8 +543,24 @@
       "url": "/d/vllm-inference",
       "type": "link",
       "icon": "external link",
-      "targetBlank": false,
+      "targetBlank": true,
       "tooltip": "vLLM metrics"
+    },
+    {
+      "title": "SGLang Inference",
+      "url": "/d/sglang-inference",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "SGLang engines on this host (standalone)"
+    },
+    {
+      "title": "Dynamo Orchestration",
+      "url": "/d/dynamo-orchestration",
+      "type": "link",
+      "icon": "external link",
+      "targetBlank": true,
+      "tooltip": "Dynamo prefill/decode orchestration (Phase 2)"
     }
   ]
 }
